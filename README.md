@@ -1,6 +1,6 @@
 # Motion Game
 
-Versi ringan dari modul **Motion Game** pada game Family Adventure, dipisah untuk penelitian tugas akhir di bidang computer vision. Repository ini hanya berisi lima permainan kamera (termasuk editor senam) dan pipeline deteksi geraknya; seluruh fitur lain (onboarding, buku, Companion, Sanctuary, backend, dan sebagainya) tidak disertakan agar project lebih ringan dibuka dan dijalankan.
+Versi ringan dari modul **Motion Game** pada game Family Adventure, dipisah untuk penelitian tugas akhir di bidang computer vision. Repository ini hanya berisi enam permainan kamera (termasuk editor senam dan editor level) dan pipeline deteksi geraknya; seluruh fitur lain (onboarding, buku, Companion, Sanctuary, backend, dan sebagainya) tidak disertakan agar project lebih ringan dibuka dan dijalankan.
 
 ## Kredit
 
@@ -15,8 +15,9 @@ Motion Game berasal dari game **Family Adventure** karya [AIKABAYAN](https://git
 | Avoid the Rock | Bergeser (shift) | Batu datang ke satu atau dua dari tiga jalur; geser badan ke jalur yang aman. |
 | Jump & Duck | Melompat dan merunduk | Gelondongan kayu datang di bawah (lompat), batu gantung datang setinggi kepala (merunduk). Dinilai dari pinggul, lutut, dan mata kaki hasil pose. |
 | Senam Kreasi | Rangkaian gerakan senam | Guru atau orang tua menyusun senam di layar editor dari 15 gerakan jadi (angkat tangan, rentang, pinggang, tepuk, lutut, jalan di tempat, langkah, jongkok, lompat, tengok), mengatur ketukan dan tempo, lalu memainkannya. Kakak senam memperagakan; tiap pose kunci yang tercapai memberi bintang. Lihat [docs/53](docs/53%20SENAM%20KREASI.md). |
+| Petualangan Gerak | Gabungan keempat permainan | Peta level dari mudah ke sulit, dan editor level: guru menyusun blok permainan (misalnya Bintang Tangan, Batu Zigzag, Lompat), memilih tingkat Mudah/Sedang/Sulit dan jumlahnya, lalu memainkannya berurutan dalam satu sesi. Lihat [docs/54](docs/54%20PETUALANGAN%20GERAK.md). |
 
-Setiap ronde: kalibrasi (anak berdiri di dalam garis dengan tangan terentang dan diam 5 detik), hitung mundur, main 60 detik (Senam Kreasi: sepanjang senamnya), lalu layar hasil. Tidak ada game over; meleset hanya diberi isyarat ringan.
+Setiap ronde: kalibrasi (anak berdiri di dalam garis dengan tangan terentang dan diam 5 detik), hitung mundur, main 60 detik (Senam Kreasi dan Petualangan Gerak: sepanjang senam atau levelnya), lalu layar hasil. Tidak ada game over; meleset hanya diberi isyarat ringan.
 
 ## Pipeline computer vision
 

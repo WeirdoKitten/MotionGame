@@ -60,9 +60,11 @@ namespace FamilyAdventure.Presentation
             t.alignment = align; t.resizeTextForBestFit = true; t.resizeTextMinSize = Mathf.Min(12, size); t.resizeTextMaxSize = size;
             return t;
         }
-        static Button Button(Transform parent, string text, Action action, float x0, float y0, float x1, float y1, bool primary = false, string icon = null)
+        // height: the button's height in pixels, which sizes its icon; by default from its share of the screen
+        // (right for buttons on the screen itself, too big for buttons inside a panel).
+        static Button Button(Transform parent, string text, Action action, float x0, float y0, float x1, float y1, bool primary = false, string icon = null, float height = 0)
         {
-            var b = UiKit.Button(parent, text, action, primary, (y1 - y0) * 900 * .8f, icon); UiKit.Anchor((RectTransform)b.transform, x0, y0, x1, y1);
+            var b = UiKit.Button(parent, text, action, primary, height > 0 ? height : (y1 - y0) * 900 * .8f, icon); UiKit.Anchor((RectTransform)b.transform, x0, y0, x1, y1);
             return b;
         }
         static RectTransform Box(string name, Transform parent, Color color, float x0, float y0, float x1, float y1)
@@ -145,7 +147,7 @@ namespace FamilyAdventure.Presentation
             Label(view, "Pratinjau", 22, 0, .9f, 1, 1, color: Color.white);
             previewFigure = KreasiFigure.Create(view, "Figure", new Color(1, .95f, .85f), .14f); UiKit.Anchor(previewFigure.rectTransform, .05f, .2f, .95f, .9f);
             previewText = Label(view, "", 22, 0, .12f, 1, .2f, color: Color.white);
-            var play = Button(view, "Lihat gerakan", TogglePreview, .2f, .015f, .8f, .115f, true, "play"); previewButton = play.GetComponentInChildren<Text>();
+            var play = Button(view, "Lihat gerakan", TogglePreview, .2f, .015f, .8f, .115f, true, "play", 44); previewButton = play.GetComponentInChildren<Text>();
 
             // The chosen move: beats, place, copy, delete.
             var pick = Box("Selected", s, Sheet, .01f, .315f, .99f, .41f);
@@ -153,10 +155,10 @@ namespace FamilyAdventure.Presentation
             Button(pick, "-", () => ChangeBeats(-BeatStep), .31f, .12f, .36f, .88f);
             beatsText = Label(pick, "", 22, .36f, 0, .48f, 1);
             Button(pick, "+", () => ChangeBeats(BeatStep), .48f, .12f, .53f, .88f);
-            Button(pick, "Geser kiri", () => MoveSelected(-1), .55f, .12f, .66f, .88f, false, "previous");
-            Button(pick, "Geser kanan", () => MoveSelected(1), .67f, .12f, .78f, .88f, false, "next");
+            Button(pick, "Geser kiri", () => MoveSelected(-1), .55f, .12f, .66f, .88f, false, "previous", 60);
+            Button(pick, "Geser kanan", () => MoveSelected(1), .67f, .12f, .78f, .88f, false, "next", 60);
             Button(pick, "Salin", DuplicateSelected, .79f, .12f, .88f, .88f);
-            Button(pick, "Hapus", RemoveSelected, .89f, .12f, .99f, .88f, false, "close");
+            Button(pick, "Hapus", RemoveSelected, .89f, .12f, .99f, .88f, false, "close", 60);
 
             // The senam in order, one card per move (wider = more beats).
             var row = Box("Order", s, Sheet, .01f, .02f, .99f, .305f);

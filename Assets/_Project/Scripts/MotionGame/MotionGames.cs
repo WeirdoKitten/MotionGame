@@ -10,15 +10,17 @@ namespace FamilyAdventure.Presentation
     // misses only get a light cue.
     public sealed class MotionMissionMenu : MonoBehaviour
     {
-        public static readonly string[] Titles = { "Catch the Star", "Follow the Line", "Avoid the Rock", "Jump & Duck", KreasiStudio.Title };
-        // Senam Kreasi has no art of its own yet and borrows the star background.
-        static readonly string[] Backgrounds = { "bg-star", "bg-line", "bg-rock", "bg-jump", "bg-star" };
-        public const int Kreasi = 4;
+        public static readonly string[] Titles = { "Catch the Star", "Follow the Line", "Avoid the Rock", "Jump & Duck", KreasiStudio.Title, LevelStudio.Title };
+        // Senam Kreasi and Petualangan Gerak have no art of their own yet and borrow the star and jump backgrounds.
+        static readonly string[] Backgrounds = { "bg-star", "bg-line", "bg-rock", "bg-jump", "bg-star", LevelStudio.Background };
+        public const int Kreasi = 4, Levels = 5;
         Action closed;
         RectTransform root;
         public MotionGame Current { get; private set; }
         // The Senam Kreasi screens (list of senam and the editor) while they are open.
         public KreasiStudio Studio { get; private set; }
+        // The level map and editor while they are open.
+        public LevelStudio Adventure { get; private set; }
         public static MotionMissionMenu Open(Action onClosed)
         {
             var menu = new GameObject("Motion missions").AddComponent<MotionMissionMenu>(); menu.closed = onClosed; menu.Build(); return menu;
@@ -47,7 +49,7 @@ namespace FamilyAdventure.Presentation
                 }
                 var plate = UiKit.Rect("Title plate", card);
                 if (i < 3) UiKit.Skinned(plate.gameObject, i == 0 ? UiKit.Skin.Gold : i == 1 ? UiKit.Skin.Leaf : UiKit.Skin.Wood);
-                else UiKit.Skinned(plate.gameObject, UiKit.Skin.Soft).color = i == 3 ? new Color(.32f, .4f, .78f) : new Color(.78f, .38f, .62f); // moonlit trail; senam pink
+                else UiKit.Skinned(plate.gameObject, UiKit.Skin.Soft).color = i == 3 ? new Color(.32f, .4f, .78f) : i == Kreasi ? new Color(.78f, .38f, .62f) : new Color(.25f, .6f, .55f); // moonlit trail; senam pink; adventure teal
                 UiKit.Anchor(plate, .06f, .05f, .94f, .26f);
                 var number = UiKit.Label(plate, Titles[i], 30, Color.white); UiKit.Anchor(number.rectTransform, 0, 0, 1, 1, 6);
                 number.alignment = TextAnchor.MiddleCenter; number.font = UiKit.Bold;
@@ -75,6 +77,11 @@ namespace FamilyAdventure.Presentation
             if (index == Kreasi)
             {
                 Studio = KreasiStudio.Open(transform, () => { Studio = null; root.gameObject.SetActive(true); });
+                return;
+            }
+            if (index == Levels)
+            {
+                Adventure = LevelStudio.Open(transform, () => { Adventure = null; root.gameObject.SetActive(true); });
                 return;
             }
             var host = new GameObject(Titles[index]);
@@ -140,6 +147,14 @@ namespace FamilyAdventure.Presentation
         public enum Phase { Calibrate, Ready, Play, Done }
         public Phase State { get; private set; }
         protected RectTransform area;
+        // Where games and their mechanics put stars, rocks and pads.
+        internal RectTransform Area => area;
+        internal void AddPoint() => Score++;
+        Image background;
+        // A level changes the picture behind the camera with each block.
+        internal void SetBackground(string sprite) { if (background != null) background.sprite = MotionUi.Sprite(sprite); }
+        // Once, when the result screen opens.
+        protected virtual void Finished() { }
         RectTransform root, doneBox;
         Text countdown, scoreText, cue;
         Image timerFill;
@@ -159,6 +174,7 @@ namespace FamilyAdventure.Presentation
             Sensor = gameObject.AddComponent<MotionSensor>();
             root = MotionUi.Canvas(transform, title, 45);
             var back = MotionUi.Picture(root, "Background", background); back.preserveAspect = false; back.raycastTarget = true; UiKit.Anchor(back.rectTransform, 0, 0, 1, 1);
+            this.background = back;
             // Full-screen mirrored camera picture, see-through over the background, so the child sees their
             // hand exactly where the stars and lines are (the motion grid covers the same full screen).
             preview = UiKit.Rect("Camera", root).gameObject.AddComponent<RawImage>(); UiKit.Anchor(preview.rectTransform, 0, 0, 1, 1);
@@ -182,24 +198,24 @@ namespace FamilyAdventure.Presentation
             StartCalibration();
             Setup();
         }
-        protected Text Text(Transform parent, string value, int size, float x0, float y0, float x1, float y1)
+        protected internal Text Text(Transform parent, string value, int size, float x0, float y0, float x1, float y1)
         {
             var t = UiKit.Label(parent, value, size, Color.white); UiKit.Anchor(t.rectTransform, x0, y0, x1, y1);
             t.alignment = TextAnchor.MiddleCenter; t.font = UiKit.Bold; t.horizontalOverflow = HorizontalWrapMode.Overflow;
             var outline = t.gameObject.AddComponent<Outline>(); outline.effectColor = new Color(.1f, .2f, .15f, .9f); outline.effectDistance = new Vector2(3, -3);
             return t;
         }
-        protected void Cue(string text, float seconds = 1.2f) { cue.text = text; cueTime = seconds; }
+        protected internal void Cue(string text, float seconds = 1.2f) { cue.text = text; cueTime = seconds; }
         // Places a sprite image centred on a normalized point, sized as a fraction of screen height.
-        protected Image Sprite(string name, string sprite, Vector2 uv, float size)
+        protected internal Image Sprite(string name, string sprite, Vector2 uv, float size)
         {
             var image = MotionUi.Picture(area, name, sprite); Place(image.rectTransform, uv, size); return image;
         }
-        protected static void Place(RectTransform r, Vector2 uv, float size)
+        protected internal static void Place(RectTransform r, Vector2 uv, float size)
         {
             r.anchorMin = r.anchorMax = uv; r.sizeDelta = new Vector2(size * 900, size * 900); r.anchoredPosition = Vector2.zero;
         }
-        protected void Burst(Vector2 uv, Color color)
+        protected internal void Burst(Vector2 uv, Color color)
         {
             for (int i = 0; i < 8; i++)
             {
@@ -334,6 +350,7 @@ namespace FamilyAdventure.Presentation
             var count = UiKit.Label(doneBox, "x " + Score, 60, UiKit.Ink); UiKit.Anchor(count.rectTransform, .47f, .36f, .85f, .64f); count.alignment = TextAnchor.MiddleLeft;
             var again = UiKit.Button(doneBox, "Main lagi", Restart, true, 72, "retry"); again.name = "Again"; UiKit.Anchor((RectTransform)again.transform, .05f, .07f, .48f, .3f);
             var back = UiKit.Button(doneBox, "Misi lain", Quit, false, 72, "home"); back.name = "Back"; UiKit.Anchor((RectTransform)back.transform, .52f, .07f, .95f, .3f);
+            Finished();
         }
         void Restart()
         {
@@ -357,178 +374,31 @@ namespace FamilyAdventure.Presentation
     }
 
     // 1. Catch the Star: a star appears and grows as it comes close; move a hand onto it to catch it.
-    public sealed class StarCatchGame : MotionGame
+    public sealed class StarCatchGame : SingleMechanicGame<StarMechanic>
     {
-        static readonly Vector2[] Pattern =
-        {
-            // Hands: out to the sides and up; feet: low beside the legs. Never on the body.
-            new Vector2(.28f, .6f), new Vector2(.72f, .6f), new Vector2(.25f, .78f), new Vector2(.75f, .78f), new Vector2(.36f, .14f),
-            new Vector2(.64f, .14f), new Vector2(.2f, .45f), new Vector2(.8f, .45f), new Vector2(.34f, .93f), new Vector2(.66f, .93f),
-        };
-        protected override string Instruction => "Tangkap bintangnya dengan tangan atau kakimu!";
-        public Image Star { get; private set; }
-        public Vector2 StarPoint { get; private set; }
-        float age, wait;
-        int next;
-        protected override void Setup() { next = 0; wait = .3f; Star = null; }
-        protected override void Tick(float dt)
-        {
-            if (Star == null)
-            {
-                if ((wait -= dt) > 0) return;
-                StarPoint = Pattern[next % Pattern.Length] + (next >= Pattern.Length ? new Vector2(UnityEngine.Random.Range(-.04f, .04f), UnityEngine.Random.Range(-.03f, .03f)) : Vector2.zero);
-                next++; age = 0;
-                Star = Sprite("Star", "star", StarPoint, .05f);
-                return;
-            }
-            age += dt;
-            // Approach: the star grows, then waits to be caught.
-            float grow = Mathf.Clamp01(age / 1.2f), size = Mathf.Lerp(.05f, .2f, grow);
-            Place(Star.rectTransform, StarPoint + new Vector2(0, Mathf.Sin(age * 3) * .01f), size);
-            Star.rectTransform.localRotation = Quaternion.Euler(0, 0, Mathf.Sin(age * 2) * 10);
-            if (grow >= .6f && Sensor.Energy(StarPoint, .07f) > .35f)
-            {
-                Score++; Burst(StarPoint, new Color(1, .9f, .4f)); Cue("Hebat!", .8f);
-                Destroy(Star.gameObject); Star = null; wait = .5f;
-            }
-            else if (age > 6)
-            {
-                Cue("Coba lagi!", .8f); Destroy(Star.gameObject); Star = null; wait = .5f;
-            }
-        }
+        public Image Star => Mechanic.Star;
+        public Vector2 StarPoint => Mechanic.StarPoint;
     }
 
     // 2. Follow the Line: a glowing star leads along a dotted line; keep moving your hand on the star to
     // pull it forward. Finishing a line lights it gold and the next shape appears.
-    public sealed class FollowLineGame : MotionGame
+    public sealed class FollowLineGame : SingleMechanicGame<LineMechanic>
     {
-        static Vector2[] Shape(int index)
-        {
-            var points = new List<Vector2>();
-            for (int i = 0; i <= 24; i++)
-            {
-                float t = i / 24f;
-                switch (index % 5)
-                {
-                    // Right hand up the right side; left hand zigzags down the left side.
-                    case 0: points.Add(new Vector2(.74f, Mathf.Lerp(.3f, .85f, t))); break;
-                    case 1: points.Add(new Vector2(.26f + (Mathf.PingPong(t * 4, 1) - .5f) * .12f, Mathf.Lerp(.85f, .3f, t))); break;
-                    // Feet: along the floor under the body.
-                    case 2: points.Add(new Vector2(Mathf.Lerp(.2f, .8f, t), .13f)); break;
-                    // Right hand waves down the right side; both hands arch over the head.
-                    case 3: points.Add(new Vector2(.72f + Mathf.Sin(t * Mathf.PI * 2) * .07f, Mathf.Lerp(.85f, .3f, t))); break;
-                    default: points.Add(new Vector2(.5f - Mathf.Cos(t * Mathf.PI) * .3f, .6f + Mathf.Sin(t * Mathf.PI) * .33f)); break;
-                }
-            }
-            return points.ToArray();
-        }
-        protected override string Instruction => "Ikuti bintang di garis dengan tangan atau kakimu!";
-        public Vector2[] Path { get; private set; }
-        public float Progress { get; private set; }
-        public int Lines { get; private set; }
-        readonly List<Image> dots = new List<Image>();
-        Image leader;
-        public Vector2 Leader => Point(Progress);
-        protected override void Setup() { Lines = 0; NewLine(); }
-        void NewLine()
-        {
-            foreach (var d in dots) if (d != null) Destroy(d.gameObject);
-            dots.Clear(); if (leader != null) Destroy(leader.gameObject);
-            Path = Shape(Lines); Progress = 0;
-            for (int i = 0; i < Path.Length; i++) { var dot = Sprite("Line dot", "star", Path[i], .03f); dot.color = new Color(.5f, .9f, 1f, .75f); dots.Add(dot); }
-            leader = Sprite("Leader", "star", Path[0], .13f);
-        }
-        Vector2 Point(float progress)
-        {
-            float f = Mathf.Clamp01(progress) * (Path.Length - 1); int i = Mathf.Min(Path.Length - 2, (int)f);
-            return Vector2.Lerp(Path[i], Path[i + 1], f - i);
-        }
-        protected override void Tick(float dt)
-        {
-            var point = Leader;
-            // Moving on (or just ahead of) the leader pulls it along; the corridor is generous.
-            float energy = Mathf.Max(Sensor.Energy(point, .08f), Sensor.Energy(Point(Progress + .04f), .08f));
-            // Where a line passes over the body the star glides on by itself.
-            if (BodyZone.Contains(point)) energy = 1;
-            if (energy > .3f) Progress = Mathf.Min(1, Progress + dt * .22f);
-            Place(leader.rectTransform, Leader, .13f + Mathf.Sin(Time.unscaledTime * 6) * .01f);
-            int lit = Mathf.FloorToInt(Progress * (Path.Length - 1));
-            for (int i = 0; i <= lit && i < dots.Count; i++) dots[i].color = new Color(1, .85f, .3f, 1);
-            if (Progress >= 1)
-            {
-                Score++; Lines++; Burst(point, new Color(1, .9f, .4f)); Cue("Garis selesai!", 1);
-                NewLine();
-            }
-        }
+        public Vector2[] Path => Mechanic.Path;
+        public float Progress => Mechanic.Along;
+        public int Lines => Mechanic.Lines;
+        public Vector2 Leader => Mechanic.Leader;
     }
 
     // 3. Avoid the Rock: rocks roll toward one or two of three lanes; step your body left or right into a
-    // free lane. The body position is the centre of the camera motion.
-    public sealed class AvoidRockGame : MotionGame
+    // free lane.
+    public sealed class AvoidRockGame : SingleMechanicGame<RockMechanic>
     {
-        public static readonly float[] Lanes = { .22f, .5f, .78f };
-        protected override string Instruction => "Geser badanmu ke kiri atau kanan, hindari batunya!";
-        // This game follows the whole body.
-        protected override bool HandsAndFeetOnly => false;
-        public float Body { get; private set; } = .5f;
-        public int BodyLane => Body < .36f ? 0 : Body > .64f ? 2 : 1;
-        public int Hits { get; private set; }
-        sealed class Rock { public Image image; public int lane; public float age; }
-        readonly List<Rock> rocks = new List<Rock>();
-        Image player;
-        readonly Image[] laneMarks = new Image[3];
-        float wait;
-        int wave;
-        public const float Travel = 2.6f;
-        protected override void Setup()
-        {
-            rocks.Clear(); Body = .5f; Hits = 0; wave = 0; wait = .8f;
-            // Lane pads at the child's end of the path: red where a rock is coming, green where it is safe.
-            for (int lane = 0; lane < 3; lane++)
-            {
-                var pad = UiKit.Panel("Lane " + lane, area, new Color(.4f, 1, .5f, .2f)); pad.GetComponent<Image>().raycastTarget = false;
-                pad.anchorMin = new Vector2(Lanes[lane] - .13f, .03f); pad.anchorMax = new Vector2(Lanes[lane] + .13f, .25f); pad.offsetMin = pad.offsetMax = Vector2.zero;
-                laneMarks[lane] = pad.GetComponent<Image>();
-            }
-            player = Sprite("Player", "star", new Vector2(.5f, .14f), .12f); player.color = new Color(.6f, 1f, .7f);
-        }
-        protected override void Tick(float dt)
-        {
-            var centre = Sensor.Centroid();
-            if (centre.HasValue) Body = Mathf.Lerp(Body, centre.Value.x, 1 - Mathf.Exp(-dt * 6));
-            Place(player.rectTransform, new Vector2(Lanes[BodyLane], .14f), .12f);
-            for (int lane = 0; lane < 3; lane++)
-            {
-                bool danger = rocks.Exists(r => r.lane == lane && r.age > Travel * .25f);
-                laneMarks[lane].color = danger ? new Color(1, .25f, .2f, .28f + .12f * Mathf.Sin(Time.unscaledTime * 10)) : new Color(.4f, 1, .5f, lane == BodyLane ? .3f : .15f);
-            }
-            if ((wait -= dt) <= 0)
-            {
-                // Early waves send one rock; later ones two, always leaving a free lane.
-                int free = UnityEngine.Random.Range(0, 3);
-                for (int lane = 0; lane < 3; lane++)
-                {
-                    bool send = wave < 4 ? lane == (free + 1) % 3 : lane != free;
-                    if (!send) continue;
-                    var image = Sprite("Rock", "rock", new Vector2(Lanes[lane], .75f), .05f);
-                    rocks.Add(new Rock { image = image, lane = lane });
-                }
-                wave++; wait = Mathf.Max(1.6f, 3f - wave * .08f);
-            }
-            for (int i = rocks.Count - 1; i >= 0; i--)
-            {
-                var rock = rocks[i]; rock.age += dt;
-                float t = rock.age / Travel;
-                // Rolls down the path toward the child, growing as it comes near.
-                Place(rock.image.rectTransform, new Vector2(Mathf.Lerp(.5f, Lanes[rock.lane], t), Mathf.Lerp(.72f, .14f, t)), Mathf.Lerp(.05f, .2f, t));
-                rock.image.rectTransform.localRotation = Quaternion.Euler(0, 0, -rock.age * 160);
-                if (t < 1) continue;
-                if (rock.lane == BodyLane) { Hits++; Cue("Awas!", .8f); }
-                else { Score++; Burst(new Vector2(Lanes[BodyLane], .2f), new Color(.7f, 1, .7f)); Cue("Hebat!", .6f); }
-                Destroy(rock.image.gameObject); rocks.RemoveAt(i);
-            }
-        }
-        public int RockLane => rocks.Count > 0 ? rocks[0].lane : -1;
-        public float NextArrival => rocks.Count > 0 ? Travel - rocks[0].age : -1;
+        public static float[] Lanes => RockMechanic.Lanes;
+        public float Body => Mechanic.Body;
+        public int BodyLane => Mechanic.BodyLane;
+        public int Hits => Mechanic.Misses;
+        public int RockLane => Mechanic.RockLane;
+        public float NextArrival => Mechanic.NextArrival;
     }
 }

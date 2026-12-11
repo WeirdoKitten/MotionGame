@@ -56,7 +56,7 @@ namespace FamilyAdventure.PlayTests
 
             menu = MotionMissionMenu.Open(null);
             yield return null; yield return Shot("motion-missions.png");
-            Assert.That(menu.GetComponentsInChildren<UnityEngine.UI.Button>().Count(b => b.name.StartsWith("Mission ")), Is.EqualTo(5));
+            Assert.That(menu.GetComponentsInChildren<UnityEngine.UI.Button>().Count(b => b.name.StartsWith("Mission ")), Is.EqualTo(6));
 
             // 1. Catch the Star: moving on the star catches it.
             menu.Play(0); var star = (StarCatchGame)menu.Current;
