@@ -39,6 +39,7 @@ Spesifikasi sumber: `docs/motion/` (GDD Star Catch, Follow the Line, Avoid the R
 ## Kalibrasi dan tangan/kaki (update)
 
 - Sebelum main (dan setiap Main lagi): panduan badan tampil. Anak harus **terdeteksi masuk** (gerak di area panduan, `PresenceMotion`), lalu **diam 5 detik** (bar hijau). Gerak apa pun mengulang hitungan (`StillLimit`). Tanpa keduanya game tidak pernah mulai (layar kosong/diam tidak dihitung).
+- Dengan model pose, bar hijau baru terisi kalau anak **berdiri seperti gambar garis** (`MotionGame.InPlace`): kepala dan pinggul di dalam garis, dan kedua tangan terentang ke samping kira-kira setinggi bahu (pergelangan lebih dari 0,8 panjang badan ke samping dari pinggul, tinggi 0,5–1,6 panjang badan). Tangan kiri atau kanan tidak dibedakan. Senam Kreasi juga meminta kedua mata kaki terlihat. Tanpa model pose, posisi badan tidak bisa diketahui, jadi hanya diam yang dicek.
 - Game 1 dan 2 hanya menghitung **tangan dan kaki**: gerak di area badan+kepala (`BodyZone`) diabaikan (`MotionSensor.Ignore`). Bintang hanya muncul di samping/atas (tangan) dan bawah (kaki); garis berada di sisi kiri/kanan, lantai (kaki) dan melengkung di atas kepala.
 - Batasan: ini perkiraan berdasarkan posisi berdiri, bukan pelacakan sendi. Untuk pelacakan tangan/kaki sungguhan perlu Unity Sentis + model pose (belum dipasang).
 - Game 3 tetap memakai gerak seluruh badan.

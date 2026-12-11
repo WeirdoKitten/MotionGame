@@ -18,10 +18,20 @@ namespace FamilyAdventure.Presentation
         public const int LeftHip = 0, RightHip = 1, LeftKnee = 2, RightKnee = 3, LeftAnkle = 4, RightAnkle = 5;
         public readonly Vector2[] legs = new Vector2[6];
         public readonly bool[] legSeen = new bool[6];
+        // Whole body for Senam Kreasi, in BodyJoint order: nose, shoulders, elbows, wrists, hips, knees, ankles.
+        public const int Joints = 13;
+        public readonly Vector2[] joints = new Vector2[Joints];
+        public readonly bool[] jointSeen = new bool[Joints];
         public Vector2 hips;
         public bool found;
         public float milliseconds;
-        public void Clear() { found = false; for (int i = 0; i < 4; i++) seen[i] = false; for (int i = 0; i < 6; i++) legSeen[i] = false; }
+        public void Clear() { found = false; for (int i = 0; i < 4; i++) seen[i] = false; for (int i = 0; i < 6; i++) legSeen[i] = false; for (int i = 0; i < Joints; i++) jointSeen[i] = false; }
+        public void CopyFrom(PoseResult o)
+        {
+            Array.Copy(o.limbs, limbs, 4); Array.Copy(o.seen, seen, 4); Array.Copy(o.legs, legs, 6); Array.Copy(o.legSeen, legSeen, 6);
+            Array.Copy(o.joints, joints, Joints); Array.Copy(o.jointSeen, jointSeen, Joints);
+            hips = o.hips; found = o.found; milliseconds = o.milliseconds;
+        }
     }
 
     // Runs a pose model (Unity Inference Engine) on a camera frame. Frames are prepared on the CPU (the
@@ -83,6 +93,7 @@ namespace FamilyAdventure.Presentation
         // Landmark indices (MediaPipe pose): index fingers, foot tips, hips, knees and ankles.
         const int LeftIndex = 19, RightIndex = 20, LeftFootTip = 31, RightFootTip = 32, LeftHip = 23, RightHip = 24;
         static readonly int[] Legs = { 23, 24, 25, 26, 27, 28 };
+        static readonly int[] Body = { 0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28 };
         readonly Worker detector, landmarker;
         readonly float[,] anchors = new float[Anchors, 2];
         readonly float[] detectorInput = new float[DetectorSize * DetectorSize * 3], landmarkInput = new float[LandmarkSize * LandmarkSize * 3];
@@ -135,6 +146,7 @@ namespace FamilyAdventure.Presentation
                 int[] limbs = { LeftIndex, RightIndex, LeftFootTip, RightFootTip };
                 for (int i = 0; i < 4; i++) { result.limbs[i] = Point(limbs[i]); result.seen[i] = Visible(limbs[i]); }
                 for (int i = 0; i < 6; i++) { result.legs[i] = Point(Legs[i]); result.legSeen[i] = Visible(Legs[i]); }
+                for (int i = 0; i < PoseResult.Joints; i++) { result.joints[i] = Point(Body[i]); result.jointSeen[i] = Visible(Body[i]); }
                 result.hips = (Point(LeftHip) + Point(RightHip)) * .5f; result.found = true;
             }
             result.milliseconds = (float)clock.Elapsed.TotalMilliseconds;
@@ -176,6 +188,9 @@ namespace FamilyAdventure.Presentation
             int[] limbs = { LeftWrist, RightWrist, LeftAnkle, RightAnkle };
             for (int i = 0; i < 4; i++) { result.limbs[i] = Point(limbs[i]); result.seen[i] = Visible(limbs[i]); }
             for (int i = 0; i < 6; i++) { result.legs[i] = Point(LeftHip + i); result.legSeen[i] = Visible(LeftHip + i); }
+            // Nose, then shoulders to ankles (COCO 5..16).
+            result.joints[0] = Point(0); result.jointSeen[0] = Visible(0);
+            for (int i = 1; i < PoseResult.Joints; i++) { result.joints[i] = Point(4 + i); result.jointSeen[i] = Visible(4 + i); }
             result.found = Visible(LeftHip) || Visible(RightHip) || result.seen[0] || result.seen[1];
             result.hips = (Point(LeftHip) + Point(RightHip)) * .5f;
             result.milliseconds = (float)clock.Elapsed.TotalMilliseconds;

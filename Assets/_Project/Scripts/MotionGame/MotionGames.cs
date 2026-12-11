@@ -10,11 +10,15 @@ namespace FamilyAdventure.Presentation
     // misses only get a light cue.
     public sealed class MotionMissionMenu : MonoBehaviour
     {
-        public static readonly string[] Titles = { "Catch the Star", "Follow the Line", "Avoid the Rock", "Jump & Duck" };
-        static readonly string[] Backgrounds = { "bg-star", "bg-line", "bg-rock", "bg-jump" };
+        public static readonly string[] Titles = { "Catch the Star", "Follow the Line", "Avoid the Rock", "Jump & Duck", KreasiStudio.Title };
+        // Senam Kreasi has no art of its own yet and borrows the star background.
+        static readonly string[] Backgrounds = { "bg-star", "bg-line", "bg-rock", "bg-jump", "bg-star" };
+        public const int Kreasi = 4;
         Action closed;
         RectTransform root;
         public MotionGame Current { get; private set; }
+        // The Senam Kreasi screens (list of senam and the editor) while they are open.
+        public KreasiStudio Studio { get; private set; }
         public static MotionMissionMenu Open(Action onClosed)
         {
             var menu = new GameObject("Motion missions").AddComponent<MotionMissionMenu>(); menu.closed = onClosed; menu.Build(); return menu;
@@ -24,21 +28,30 @@ namespace FamilyAdventure.Presentation
             root = MotionUi.Canvas(transform, "Mission menu", 40);
             var dim = UiKit.Panel("Dim", root, new Color(.05f, .12f, .08f, .45f)); UiKit.Anchor(dim, 0, 0, 1, 1);
             var title = UiKit.Banner(root, "Misi Gerak", 46); UiKit.Anchor((RectTransform)title.transform.parent, .33f, .79f, .67f, .93f);
+            // All cards in one row between the margins.
+            float gap = .02f, width = (.92f - gap * (Titles.Length - 1)) / Titles.Length;
             for (int i = 0; i < Titles.Length; i++)
             {
                 int index = i;
-                float x0 = .045f + i * .235f;
-                var card = UiKit.Panel("Mission " + (i + 1), root, UiKit.Paper); UiKit.Anchor(card, x0, .2f, x0 + .205f, .74f);
+                float x0 = .04f + i * (width + gap);
+                var card = UiKit.Panel("Mission " + (i + 1), root, UiKit.Paper); UiKit.Anchor(card, x0, .2f, x0 + width, .74f);
                 var button = card.gameObject.AddComponent<Button>(); button.targetGraphic = card.GetComponent<Image>();
                 button.onClick.AddListener(() => Play(index));
                 var picture = MotionUi.Picture(card, "Picture", Backgrounds[i]); UiKit.Anchor(picture.rectTransform, 0, .3f, 1, 1, 10);
                 picture.preserveAspect = false; picture.raycastTarget = false;
+                if (i == Kreasi)
+                {
+                    // A dancing figure on the borrowed background.
+                    var figure = KreasiFigure.Create(picture.rectTransform, "Figure", Color.white, .16f); UiKit.Anchor(figure.rectTransform, .1f, .08f, .9f, .92f);
+                    var pose = KreasiMoves.Find("angkat-dua").Icon; figure.SetPose(pose.pose, pose.active);
+                }
                 var plate = UiKit.Rect("Title plate", card);
                 if (i < 3) UiKit.Skinned(plate.gameObject, i == 0 ? UiKit.Skin.Gold : i == 1 ? UiKit.Skin.Leaf : UiKit.Skin.Wood);
-                else UiKit.Skinned(plate.gameObject, UiKit.Skin.Soft).color = new Color(.32f, .4f, .78f); // moonlit trail
+                else UiKit.Skinned(plate.gameObject, UiKit.Skin.Soft).color = i == 3 ? new Color(.32f, .4f, .78f) : new Color(.78f, .38f, .62f); // moonlit trail; senam pink
                 UiKit.Anchor(plate, .06f, .05f, .94f, .26f);
                 var number = UiKit.Label(plate, Titles[i], 30, Color.white); UiKit.Anchor(number.rectTransform, 0, 0, 1, 1, 6);
                 number.alignment = TextAnchor.MiddleCenter; number.font = UiKit.Bold;
+                number.resizeTextForBestFit = true; number.resizeTextMinSize = 16; number.resizeTextMaxSize = 30;
                 var o = number.gameObject.AddComponent<Outline>(); o.effectColor = new Color(.25f, .14f, .05f, .85f); o.effectDistance = new Vector2(2, -2);
                 var badge = UiKit.Disc("Number", card); badge.anchorMin = badge.anchorMax = new Vector2(.12f, .9f); badge.sizeDelta = new Vector2(64, 64);
                 var n = UiKit.Label(badge, (i + 1).ToString(), 34, Color.white); UiKit.Anchor(n.rectTransform, 0, 0, 1, 1); n.alignment = TextAnchor.MiddleCenter; n.font = UiKit.Bold;
@@ -59,6 +72,11 @@ namespace FamilyAdventure.Presentation
         public void Play(int index)
         {
             root.gameObject.SetActive(false);
+            if (index == Kreasi)
+            {
+                Studio = KreasiStudio.Open(transform, () => { Studio = null; root.gameObject.SetActive(true); });
+                return;
+            }
             var host = new GameObject(Titles[index]);
             host.transform.SetParent(transform, false);
             Current = index switch
@@ -131,6 +149,10 @@ namespace FamilyAdventure.Presentation
         float clock, cueTime;
         Action finished;
         protected abstract string Instruction { get; }
+        // Length of one round in seconds (Senam Kreasi lasts as long as its senam).
+        protected virtual float RoundTime => PlayTime;
+        // The round clock after one frame. It runs down; Senam Kreasi follows its senam, which can wait for the child.
+        protected virtual float ClockAfter(float clock, float dt) => clock - dt;
         public void Begin(string background, string title, Action onFinished)
         {
             finished = onFinished;
@@ -216,6 +238,40 @@ namespace FamilyAdventure.Presentation
         // Every frame while the child stands in the guide (Calibration restarts at 0 when they move), and once
         // when the still time is complete: games that need a standing baseline record it here.
         protected virtual void Calibrating() { }
+        // Games that judge the legs need the feet in view while calibrating too.
+        protected virtual bool WholeBody => false;
+        const string Still = "Rentangkan tangan seperti garis, lalu diam 5 detik!";
+        static readonly BodyJoint[] Upper = { BodyJoint.Nose, BodyJoint.LeftShoulder, BodyJoint.RightShoulder, BodyJoint.LeftHip, BodyJoint.RightHip, BodyJoint.LeftWrist, BodyJoint.RightWrist };
+        // With a pose model the child must really stand in the guide, like its drawing: head over the guide's
+        // head, hips in its body, both inside it from side to side (a little room for children of any size),
+        // and the arms spread out to the sides. Camera motion alone cannot tell where the body is, so without a
+        // pose any place counts (as before).
+        public bool InPlace()
+        {
+            if (!Sensor.PoseActive) return true;
+            var p = Sensor.Pose; if (!p.found) return false;
+            foreach (var j in Upper) if (!p.jointSeen[(int)j]) return false;
+            if (WholeBody && (!p.jointSeen[(int)BodyJoint.LeftAnkle] || !p.jointSeen[(int)BodyJoint.RightAnkle])) return false;
+            var nose = p.joints[(int)BodyJoint.Nose];
+            var hips = (p.joints[(int)BodyJoint.LeftHip] + p.joints[(int)BodyJoint.RightHip]) * .5f;
+            float left = BodyZone.xMin - .06f, right = BodyZone.xMax + .06f;
+            if (!(nose.x > left && nose.x < right && hips.x > left && hips.x < right
+                && nose.y > BodyZone.yMax - .3f && hips.y > BodyZone.yMin - .1f && hips.y < BodyZone.yMin + .3f)) return false;
+            return ArmsOut(p, hips);
+        }
+        // Both wrists well out to the sides at about shoulder height, measured in torso lengths (hips to
+        // shoulders) so any child size counts. Which wrist is which does not matter.
+        bool ArmsOut(PoseResult p, Vector2 hips)
+        {
+            float aspect = Sensor.Preview != null ? (float)Sensor.Preview.width / Sensor.Preview.height : 4f / 3;
+            var shoulders = (p.joints[(int)BodyJoint.LeftShoulder] + p.joints[(int)BodyJoint.RightShoulder]) * .5f;
+            float torso = new Vector2((shoulders.x - hips.x) * aspect, shoulders.y - hips.y).magnitude;
+            if (torso < .02f) return false;
+            var a = p.joints[(int)BodyJoint.LeftWrist]; var b = p.joints[(int)BodyJoint.RightWrist];
+            float outA = (a.x - hips.x) * aspect / torso, outB = (b.x - hips.x) * aspect / torso;
+            float upA = (a.y - hips.y) / torso, upB = (b.y - hips.y) / torso;
+            return Mathf.Min(outA, outB) < -.8f && Mathf.Max(outA, outB) > .8f && upA > .5f && upA < 1.6f && upB > .5f && upB < 1.6f;
+        }
         protected virtual void Calibrated() { }
         void Update()
         {
@@ -236,10 +292,12 @@ namespace FamilyAdventure.Presentation
                 if (!Present)
                 {
                     var inside = new Rect(BodyZone.xMin - .12f, 0, BodyZone.width + .24f, 1);
-                    if (Sensor.Total(inside) > PresenceMotion || Sensor.PoseActive) { Present = true; cue.text = "Berdiri di dalam garis. Tangan dan kaki diam 5 detik!"; }
+                    if (Sensor.Total(inside) > PresenceMotion || Sensor.PoseActive) { Present = true; cue.text = Still; }
                     Calibration = 0;
                 }
-                else if (Sensor.Total() > StillLimit) Calibration = 0; else Calibration += dt;
+                else if (!InPlace()) { Calibration = 0; cue.text = WholeBody ? "Berdiri di dalam garis, rentangkan tangan, kepala sampai kaki terlihat!" : "Berdiri di dalam garis dan rentangkan tangan!"; }
+                else if (Sensor.Total() > StillLimit) Calibration = 0;
+                else { Calibration += dt; cue.text = Still; }
                 guideFill.rectTransform.anchorMax = new Vector2(Mathf.Clamp01(Calibration / CalibrationTime), 1);
                 if (Present) Calibrating();
                 if (Calibration >= CalibrationTime)
@@ -254,11 +312,11 @@ namespace FamilyAdventure.Presentation
             if (State == Phase.Ready)
             {
                 clock -= dt; countdown.text = clock > 1 ? ((int)clock).ToString() : "Mulai!";
-                if (clock <= 0) { countdown.gameObject.SetActive(false); State = Phase.Play; clock = PlayTime; Sensor.Clear(); }
+                if (clock <= 0) { countdown.gameObject.SetActive(false); State = Phase.Play; clock = RoundTime; Sensor.Clear(); }
                 return;
             }
             if (State != Phase.Play) return;
-            clock -= dt; timerFill.rectTransform.anchorMax = new Vector2(Mathf.Clamp01(clock / PlayTime), 1);
+            clock = ClockAfter(clock, dt); timerFill.rectTransform.anchorMax = new Vector2(Mathf.Clamp01(clock / RoundTime), 1);
             Tick(dt);
             scoreText.text = Score.ToString();
             if (clock <= 0) Finish();

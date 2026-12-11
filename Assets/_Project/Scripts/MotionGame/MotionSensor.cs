@@ -17,7 +17,10 @@ namespace FamilyAdventure.Presentation
         public PoseModelKind? Model { get; private set; }
         public readonly PoseResult Pose = new PoseResult();
         public float PoseSeenAt = -10;
-        public bool PoseActive => Model.HasValue && Time.unscaledTime - PoseSeenAt < .5f;
+        public bool PoseActive => (Model.HasValue || PoseInjected) && Time.unscaledTime - PoseSeenAt < .5f;
+        // Tests (and demos) give the sensor a pose as if the model had found it.
+        public bool PoseInjected { get; private set; }
+        public void InjectPose(PoseResult pose) { Pose.CopyFrom(pose); PoseInjected = true; if (Pose.found) PoseSeenAt = Time.unscaledTime; }
         public const float PoseInterval = .08f;
         PoseTracker tracker; float nextPose;
         public const int Width = 40, Height = 30;
