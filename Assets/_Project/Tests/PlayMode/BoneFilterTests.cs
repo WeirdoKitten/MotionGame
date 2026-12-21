@@ -243,6 +243,9 @@ namespace FamilyAdventure.PlayTests
                     drift = Mathf.Max(drift, (avatar.AnklePoint(-1) - restL).magnitude, (avatar.AnklePoint(1) - restR).magnitude);
                 }
                 Assert.That(drift / legLen, Is.LessThan(.02f), "no shaking feet on the floor");
+                for (int side = -1; side <= 1; side += 2)
+                    Assert.That(Vector3.Angle(avatar.KneePoint(side) - avatar.HipPoint(side), avatar.AnklePoint(side) - avatar.KneePoint(side)),
+                        Is.LessThan(5f), "a standing planted leg is straight, not wobbly");
 
                 // Elbow landmarks shaking a little: the drawn elbows (relative to the shoulder) hold still.
                 Vector3 elbowL = avatar.ElbowPoint(-1), elbowR = avatar.ElbowPoint(1);

@@ -55,6 +55,10 @@ Spesifikasi sumber: `docs/motion/` (GDD Star Catch, Follow the Line, Avoid the R
   badan selama ≥ 0,2 detik baru kaki pindah, lalu meluncur halus ke tempat baru (bukan loncat). Kaki terangkat atau
   bergeser jauh (> 0,2) langsung dilepas (dibaurkan ±0,12 detik). Arah ujung kaki (tumit → jari dari world landmark)
   ditahan saat menapak dan dihaluskan saat bergerak.
+  Kaki menapak digambar **lurus** selama jarak pinggul–pergelangan ≥ 90% panjang kaki (tulang diskalakan sedikit, maks
+  106%); baru menekuk di bawah itu (jongkok sungguhan), mulai dari lurus tanpa loncatan. Tanpa ini IK dua tulang dekat
+  posisi lurus sangat sensitif: perubahan jarak kecil = tekukan lutut besar (kaki terlihat lemas). Arah tekuk lutut
+  tetap (ke arah kamera, sedikit ke luar) supaya lutut tidak berpindah sisi.
 - **Kunci diam (still-lock)** untuk pangkal badan (pinggul) dan siku (relatif ke bahu, panjang lengan atas tetap):
   titik ditahan selama posisi asli masih di dalam batas (pinggul 0,04, siku 0,045 panjang badan); baru bergerak kalau
   keluar batas ≥ 0,15 / 0,1 detik, atau langsung kalau keluar > 3× batas, lalu meluncur halus (0,06 / 0,05 detik).

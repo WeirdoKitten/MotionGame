@@ -94,6 +94,7 @@ namespace FamilyAdventure.Presentation
         // must stay outside StepBoundary for StepHold seconds before the foot moves, and then it glides to the new
         // spot (StepGlide) instead of jumping. Lifting it or moving it far releases it at once (blended).
         const float PlantGap = .06f, LiftGap = .09f, ReleaseDist = .2f, PlantSpeed = .9f;
+        const float StraightMin = .9f, StretchMax = 1.06f;
         const float StepBoundary = .06f, StepHold = .2f, StepGlide = .06f, PlantBlendRate = 8f, FootYawRate = 10f;
         readonly bool[] planted = new bool[2], stepping = new bool[2];
         readonly float[] outsideTime = new float[2], plantWeight = new float[2], shownFootYaw = new float[2];
@@ -141,6 +142,8 @@ namespace FamilyAdventure.Presentation
         /// <summary>Last drawn hip and ankle of one leg (side -1 = left), stage space. For tests.</summary>
         public Vector3 HipPoint(int side) => side < 0 ? lastHipL : lastHipR;
         public Vector3 AnklePoint(int side) => side < 0 ? lastAnkleL : lastAnkleR;
+        public Vector3 KneePoint(int side) => side < 0 ? lastKneeL : lastKneeR;
+        Vector3 lastKneeL, lastKneeR;
         float prevCenterU = .5f;
         Quaternion smoothHeadRot = Quaternion.identity;
         Quaternion smoothTorsoRot = Quaternion.identity;
@@ -1292,7 +1295,7 @@ namespace FamilyAdventure.Presentation
                 PlantFoot(1, rh, rLegSeen && !airborne, s, dt, ref rKnee, ref rAnkle, ref rShoe);
             }
             lastSoleL = lShoe - new Vector3(0f, SoleDrop * s, 0f); lastSoleR = rShoe - new Vector3(0f, SoleDrop * s, 0f);
-            lastHipL = lh; lastHipR = rh; lastElbowL = lElbow - ls; lastElbowR = rElbow - rs; lastAnkleL = lAnkle; lastAnkleR = rAnkle;
+            lastHipL = lh; lastHipR = rh; lastElbowL = lElbow - ls; lastElbowR = rElbow - rs; lastAnkleL = lAnkle; lastAnkleR = rAnkle; lastKneeL = lKnee; lastKneeR = rKnee;
 
             // Head sits snugly on top of the shoulders (no floating gap); nose and ears only tilt/turn it.
             Vector3 headUp = up;
@@ -1569,13 +1572,18 @@ namespace FamilyAdventure.Presentation
             float d = toTarget.magnitude;
             if (d < 1e-4f) return;
             Vector3 dir = toTarget / d;
-            float reach = (thigh + shin) * .999f;
+            // Near full extension a two-bone IK bends a lot for a tiny change in hip-to-foot distance, so a standing
+            // leg wobbled. Within StraightMin..StretchMax of the leg length the leg is drawn straight (bones scaled
+            // a little); it only bends below that, i.e. in a real squat, starting from straight with no jump.
+            float k = Mathf.Clamp(d / (thigh + shin), StraightMin, StretchMax);
+            thigh *= k; shin *= k;
+            float reach = (thigh + shin) * .9999f;
             if (d > reach) { d = reach; target = hip + dir * d; }
             float a = (thigh * thigh - shin * shin + d * d) / (2f * d);
             float bendH = Mathf.Sqrt(Mathf.Max(0f, thigh * thigh - a * a));
-            Vector3 bend = knee - (hip + dir * Vector3.Dot(knee - hip, dir));
-            if (bend.sqrMagnitude < 1e-8f) bend = Vector3.Cross(dir, Vector3.right);
-            if (bend.sqrMagnitude < 1e-8f) bend = Vector3.forward;
+            // Knees bend toward the camera and a little outward: a fixed direction, so they never flip side to side.
+            Vector3 bend = Vector3.ProjectOnPlane(Vector3.back + (i == 0 ? Vector3.left : Vector3.right) * .25f, dir);
+            if (bend.sqrMagnitude < 1e-8f) bend = Vector3.back;
             Vector3 plantedKnee = hip + dir * a + bend.normalized * bendH;
             float w = plantWeight[i];
             knee = Vector3.Lerp(knee, plantedKnee, w);
