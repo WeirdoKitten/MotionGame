@@ -223,7 +223,7 @@ namespace FamilyAdventure.Presentation
         public Rect CameraArea => cameraArea;
         Image cameraBars;
         RawImage backBlur;
-        // How much of the blurred background shows (1 while counting down and playing, 0 when mapping and done).
+        // How much of the blurred background shows (1 while playing; 0 when mapping, counting down and done).
         public float BackgroundBlur => backBlur != null && backBlur.texture != null ? backBlur.color.a : 0f;
         // T-pose silhouette shown over the camera while mapping (null until built).
         public CalibrationGuide Shape { get; private set; }
@@ -442,7 +442,7 @@ namespace FamilyAdventure.Presentation
             ShowGameLayer(State != Phase.Calibrate);
             if (backBlur != null)
             {
-                float blur = State == Phase.Ready || State == Phase.Play ? 1f : 0f;
+                float blur = State == Phase.Play ? 1f : 0f;
                 backBlur.color = new Color(1, 1, 1, Mathf.MoveTowards(backBlur.color.a, blur, dt * 2f));
             }
             if (avatarGroup != null)
