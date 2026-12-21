@@ -244,6 +244,19 @@ namespace FamilyAdventure.PlayTests
                 }
                 Assert.That(drift / legLen, Is.LessThan(.02f), "no shaking feet on the floor");
 
+                // Elbow landmarks shaking a little: the drawn elbows (relative to the shoulder) hold still.
+                Vector3 elbowL = avatar.ElbowPoint(-1), elbowR = avatar.ElbowPoint(1);
+                float elbowDrift = 0f;
+                for (int k = 0; k < 16; k++)
+                {
+                    Fill(0, new Vector3(-.1f, -.42f, 0), new Vector3(-.1f, -.82f, 0), true);
+                    var shake = new Vector2(k % 2 == 0 ? .006f : -.006f, k % 3 == 0 ? .006f : -.006f);
+                    pose.joints[(int)PoseJoint.LeftElbow] += shake; pose.joints[(int)PoseJoint.RightElbow] -= shake;
+                    t += .08f; avatar.ApplyPose(pose, t, .08f); yield return null;
+                    elbowDrift = Mathf.Max(elbowDrift, (avatar.ElbowPoint(-1) - elbowL).magnitude, (avatar.ElbowPoint(1) - elbowR).magnitude);
+                }
+                Assert.That(elbowDrift / legLen, Is.LessThan(.01f), "no shaking elbows");
+
                 // A real small step (the right ankle moves and stays there): the foot glides to the new spot.
                 Fill(0, new Vector3(-.1f, -.42f, 0), new Vector3(-.1f, -.82f, 0), true);
                 pose.joints[(int)PoseJoint.RightAnkle] += new Vector2(.03f, 0f);

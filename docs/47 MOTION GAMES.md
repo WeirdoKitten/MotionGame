@@ -55,6 +55,11 @@ Spesifikasi sumber: `docs/motion/` (GDD Star Catch, Follow the Line, Avoid the R
   badan selama ≥ 0,2 detik baru kaki pindah, lalu meluncur halus ke tempat baru (bukan loncat). Kaki terangkat atau
   bergeser jauh (> 0,2) langsung dilepas (dibaurkan ±0,12 detik). Arah ujung kaki (tumit → jari dari world landmark)
   ditahan saat menapak dan dihaluskan saat bergerak.
+- **Kunci diam (still-lock)** untuk pangkal badan (pinggul) dan siku (relatif ke bahu, panjang lengan atas tetap):
+  titik ditahan selama posisi asli masih di dalam batas (pinggul 0,04, siku 0,045 panjang badan); baru bergerak kalau
+  keluar batas ≥ 0,15 / 0,1 detik, atau langsung kalau keluar > 3× batas, lalu meluncur halus (0,06 / 0,05 detik).
+  Tangan tidak dikunci supaya tetap cepat menangkap. Kunci ini hanya tampilan: arah tulang yang direkam CSV dan dipakai
+  eksperimen tidak berubah. Mode **Tanpa filter** mematikan semua kunci ini supaya benar-benar mentah.
 - **Anak dekat ke kamera**: pinggul di tepi bawah gambar hanya tebakan model, jadi tidak dipercaya. Badan digantung dari
   bahu (satu panjang badan ke bawah) dan berdiri tegak (tanpa condong/membungkuk dari pinggul), berpindah halus dalam
   ±0,25 detik supaya karakter tidak meloncat.

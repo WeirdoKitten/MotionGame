@@ -105,6 +105,36 @@ namespace FamilyAdventure.Presentation
         // Hips at the frame edge (child close to the camera) are guesses: the body then hangs from the shoulders
         // and stands upright, blending over a quarter second so it does not jump.
         float hipTrust = 1f;
+
+        // Still-lock (space + time boundary, then glide): a point holds still while the tracked one stays inside
+        // `boundary`; it moves only after staying outside for `hold` seconds, or at once when it is 3x outside,
+        // and then glides there (time constant `glide`) instead of jumping. Used for the body root and elbows
+        // (elbows relative to their shoulder). Off in the "no filter" mode so that mode shows raw tracking.
+        struct StillLock
+        {
+            bool has, gliding; float outside; Vector3 held;
+            public Vector3 Step(Vector3 x, float boundary, float hold, float glide, float dt)
+            {
+                if (!has) { has = true; held = x; return x; }
+                float off = (x - held).magnitude;
+                if (gliding || off > boundary * 3f)
+                {
+                    gliding = true; outside = 0f;
+                    held = Vector3.Lerp(held, x, 1f - Mathf.Exp(-dt / glide));
+                    if ((x - held).magnitude < boundary * .25f) gliding = false;
+                }
+                else if (off > boundary) { outside += dt; if (outside >= hold) gliding = true; }
+                else outside = 0f;
+                return held;
+            }
+            public void Reset() { has = gliding = false; outside = 0f; }
+        }
+        const float RootBoundary = .04f, RootHold = .15f, RootGlide = .06f;
+        const float ElbowBoundary = .045f, ElbowHold = .1f, ElbowGlide = .05f;
+        StillLock rootLock, elbowLockL, elbowLockR;
+        Vector3 lastElbowL, lastElbowR;
+        public Vector3 ElbowPoint(int side) => side < 0 ? lastElbowL : lastElbowR;
+        static bool StillLocks => Filter != BoneFilterMode.Raw;
         public float HipTrust => hipTrust;
         /// <summary>Lower sole height minus the floor, in body heights (torso lengths); 0 = standing on it.</summary>
         public float SoleGap => hasFloor ? (Mathf.Min(lastSoleL.y, lastSoleR.y) - floorY) / Mathf.Max(1e-4f, bodyScale) : 0f;
@@ -581,6 +611,7 @@ namespace FamilyAdventure.Presentation
             hasPalm[0] = hasPalm[1] = hasFootYaw[0] = hasFootYaw[1] = false;
             bonesActive = false; lastBoneTime = -1f;
             hasFloor = false; groundShift = 0f; hipTrust = 1f;
+            rootLock.Reset(); elbowLockL.Reset(); elbowLockR.Reset();
             for (int f = 0; f < 2; f++) { planted[f] = stepping[f] = hasPrevAnkle[f] = hasShownFootYaw[f] = false; plantWeight[f] = outsideTime[f] = 0f; }
             torsoRest = headRest = Quaternion.identity;
             for (int b = 0; b < BoneCount; b++) { boneSeen[b] = false; boneUnseenAge[b] = 0f; }
@@ -1205,6 +1236,8 @@ namespace FamilyAdventure.Presentation
                 up = filteredTorso * Vector3.up; forward = filteredTorso * Vector3.forward; right = filteredTorso * Vector3.right;
             }
 
+            // The root stands still through hip jitter (space + time boundary), gliding when the child really moves.
+            if (StillLocks) hipMid = snap ? hipMid : rootLock.Step(hipMid, RootBoundary * s, RootHold, RootGlide, dt);
             // Anchor torso at hipMid with fixed child proportions so every joint stays connected.
             Vector3 shoulderMid = hipMid + up * (TorsoLen * s);
             Vector3 ls = shoulderMid - right * (ShoulderHalf * s) - up * (.07f * s);
@@ -1214,6 +1247,16 @@ namespace FamilyAdventure.Presentation
 
             ResolveArm(-1, ls, hasLS ? rawLS : ls, up, right, forward, s, J, ToWorld2D, out Vector3 lElbow, out Vector3 lWrist, out Vector3 lHand, out Vector3 lHandDir);
             ResolveArm(1, rs, hasRS ? rawRS : rs, up, right, forward, s, J, ToWorld2D, out Vector3 rElbow, out Vector3 rWrist, out Vector3 rHand, out Vector3 rHandDir);
+            if (StillLocks && !snap)
+            {
+                // Elbows hold still relative to their shoulder; the upper arm keeps its length. Hands are untouched,
+                // so catching stays as quick as before.
+                float upperL = (lElbow - ls).magnitude, upperR = (rElbow - rs).magnitude;
+                Vector3 heldL = elbowLockL.Step(lElbow - ls, ElbowBoundary * s, ElbowHold, ElbowGlide, dt);
+                Vector3 heldR = elbowLockR.Step(rElbow - rs, ElbowBoundary * s, ElbowHold, ElbowGlide, dt);
+                if (heldL.sqrMagnitude > 1e-8f) lElbow = ls + heldL.normalized * upperL;
+                if (heldR.sqrMagnitude > 1e-8f) rElbow = rs + heldR.normalized * upperR;
+            }
             ResolveLeg(-1, lh, hasLH ? rawLH : lh, up, right, forward, s, J, out Vector3 lKnee, out Vector3 lAnkle, out Vector3 lShoe);
             ResolveLeg(1, rh, hasRH ? rawRH : rh, up, right, forward, s, J, out Vector3 rKnee, out Vector3 rAnkle, out Vector3 rShoe);
 
@@ -1249,7 +1292,7 @@ namespace FamilyAdventure.Presentation
                 PlantFoot(1, rh, rLegSeen && !airborne, s, dt, ref rKnee, ref rAnkle, ref rShoe);
             }
             lastSoleL = lShoe - new Vector3(0f, SoleDrop * s, 0f); lastSoleR = rShoe - new Vector3(0f, SoleDrop * s, 0f);
-            lastHipL = lh; lastHipR = rh; lastAnkleL = lAnkle; lastAnkleR = rAnkle;
+            lastHipL = lh; lastHipR = rh; lastElbowL = lElbow - ls; lastElbowR = rElbow - rs; lastAnkleL = lAnkle; lastAnkleR = rAnkle;
 
             // Head sits snugly on top of the shoulders (no floating gap); nose and ears only tilt/turn it.
             Vector3 headUp = up;
