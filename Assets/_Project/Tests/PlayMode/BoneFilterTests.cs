@@ -268,8 +268,8 @@ namespace FamilyAdventure.PlayTests
                 Assert.That(avatar.AnklePoint(1).x - restR.x, Is.GreaterThan(.05f * legLen), "a planted foot still follows a real step");
                 Assert.That(Mathf.Abs(avatar.SoleGap), Is.LessThan(.02f), "and stays on the floor");
 
-                // One foot up: the other one still stands on the floor.
-                Fill(0, new Vector3(-.1f, -.25f, -.25f), new Vector3(-.1f, -.55f, -.1f), true);
+                // One foot up (knee raised out to the side so the 2D One Euro path sees it): the other one still stands.
+                Fill(0, new Vector3(-.35f, -.1f, -.1f), new Vector3(-.35f, -.4f, 0f), true);
                 yield return Run(1f);
                 Assert.That(Mathf.Abs(avatar.SoleGap), Is.LessThan(.02f), "the supporting foot stays planted");
                 Assert.That(avatar.AnklePoint(-1).y, Is.GreaterThan(avatar.AnklePoint(1).y + .05f), "the lifted foot is up");
