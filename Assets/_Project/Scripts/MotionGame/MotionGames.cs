@@ -12,6 +12,7 @@ namespace FamilyAdventure.Presentation
     {
         public static readonly string[] Titles = { "Tangkap Bintang", "Ikuti Garis", "Hindari Batu", "Lompat & Jongkok" };
         static readonly string[] Backgrounds = { "bg-star", "bg-line", "bg-rock", "bg-jump" };
+        static readonly Color32[] PlateColors = { new Color32(240, 182, 64, 255), new Color32(98, 166, 66, 255), new Color32(204, 140, 76, 255), new Color32(84, 104, 196, 255) };
         Action closed;
         RectTransform root;
         public MotionGame Current { get; private set; }
@@ -42,8 +43,8 @@ namespace FamilyAdventure.Presentation
                 var picture = MotionUi.Fill(frame, "Picture", Backgrounds[i]); UiKit.Anchor(picture.rectTransform, 0, 0, 1, 1);
                 frame.SetSiblingIndex(0);
                 var plate = UiKit.Rect("Title plate", card);
-                if (i < 3) UiKit.Skinned(plate.gameObject, i == 0 ? UiKit.Skin.Gold : i == 1 ? UiKit.Skin.Leaf : UiKit.Skin.Wood);
-                else UiKit.Skinned(plate.gameObject, UiKit.Skin.Soft).color = new Color(.32f, .4f, .78f); // moonlit trail
+                // Same plate style on every card, one colour per game (star gold, line green, rock wood, moonlit blue).
+                UiKit.Plate(plate.gameObject, PlateColors[i]);
                 UiKit.Anchor(plate, .06f, .05f, .94f, .26f);
                 var name = UiKit.Label(plate, Titles[i], 30, Color.white); name.name = "Title"; UiKit.Anchor(name.rectTransform, 0, 0, 1, 1, 6);
                 name.alignment = TextAnchor.MiddleCenter; name.font = UiKit.Bold;

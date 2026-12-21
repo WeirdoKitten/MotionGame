@@ -71,6 +71,44 @@ namespace FamilyAdventure.Presentation
             s = UnityEngine.Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(.5f, .5f), 100, 0, SpriteMeshType.FullRect, new Vector4(cut, cut, cut, cut));
             skins[skin] = s; return s;
         }
+        // One plate style in any colour: rounded, dark border, vertical gradient, light rim and glossy top, exactly like
+        // the button skins (so plates in different colours still look like one set).
+        static readonly Dictionary<Color32, Sprite> plates = new Dictionary<Color32, Sprite>();
+        public static Sprite PlateSprite(Color32 tint)
+        {
+            if (plates.TryGetValue(tint, out var s) && s != null) return s;
+            const int size = 128; const float radius = 40, border = 6;
+            Color baseColor = tint;
+            Color bottom = Color.Lerp(baseColor, Color.black, .2f), top = Color.Lerp(baseColor, Color.white, .3f), edge = Color.Lerp(baseColor, Color.black, .58f);
+            bottom.a = top.a = edge.a = 1;
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+            var px = new Color32[size * size];
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    float fx = x + .5f, fy = y + .5f;
+                    float qx = Mathf.Max(radius - fx, fx - (size - radius), 0), qy = Mathf.Max(radius - fy, fy - (size - radius), 0);
+                    float d = radius - Mathf.Sqrt(qx * qx + qy * qy);
+                    d = Mathf.Min(d, Mathf.Min(Mathf.Min(fx, fy), Mathf.Min(size - fx, size - fy)));
+                    float v = fy / size;
+                    Color c = d < border ? edge : Color.Lerp(bottom, top, v);
+                    if (d >= border && d < border + 3) c = Color.Lerp(c, Color.white, .35f);
+                    if (d >= border && v > .78f) c = Color.Lerp(c, Color.white, .12f);
+                    c.a = Mathf.Clamp01(d);
+                    px[y * size + x] = c;
+                }
+            tex.SetPixels32(px); tex.Apply(false);
+            float cut = radius + 4;
+            s = UnityEngine.Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(.5f, .5f), 100, 0, SpriteMeshType.FullRect, new Vector4(cut, cut, cut, cut));
+            plates[tint] = s; return s;
+        }
+        public static Image Plate(GameObject go, Color32 tint, bool shadow = true)
+        {
+            var image = go.GetComponent<Image>(); if (image == null) image = go.AddComponent<Image>();
+            image.sprite = PlateSprite(tint); image.type = Image.Type.Sliced; image.color = Color.white; image.pixelsPerUnitMultiplier = 2.2f;
+            if (shadow && go.GetComponent<Shadow>() == null) { var sh = go.AddComponent<Shadow>(); sh.effectColor = new Color(.2f, .1f, .02f, .35f); sh.effectDistance = new Vector2(0, -5); }
+            return image;
+        }
         public static Image Skinned(GameObject go, Skin skin, bool shadow = true)
         {
             var image = go.GetComponent<Image>(); if (image == null) image = go.AddComponent<Image>();
