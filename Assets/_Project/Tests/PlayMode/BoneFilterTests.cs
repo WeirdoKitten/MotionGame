@@ -262,8 +262,7 @@ namespace FamilyAdventure.PlayTests
 
                 // A real small step (the right ankle moves and stays there): the foot glides to the new spot.
                 Fill(0, new Vector3(-.1f, -.42f, 0), new Vector3(-.1f, -.82f, 0), true);
-                pose.joints[(int)PoseJoint.RightAnkle] += new Vector2(.03f, 0f);
-                pose.joints[(int)PoseJoint.RightKnee] += new Vector2(.015f, 0f);
+                Set(PoseJoint.RightKnee, new Vector3(.15f, -.42f, 0)); Set(PoseJoint.RightAnkle, new Vector3(.2f, -.82f, 0));
                 yield return Run(1.2f);
                 Assert.That(avatar.AnklePoint(1).x - restR.x, Is.GreaterThan(.05f * legLen), "a planted foot still follows a real step");
                 Assert.That(Mathf.Abs(avatar.SoleGap), Is.LessThan(.02f), "and stays on the floor");
@@ -382,9 +381,13 @@ namespace FamilyAdventure.PlayTests
                 Assert.That(avatar.Noise(PoseAvatar3D.BoneLUpperArm).Calibrated, Is.True);
                 Assert.That(avatar.Noise(PoseAvatar3D.BoneLUpperArm).EigenRatio(), Is.GreaterThan(2));
 
-                // One Euro mode (or no world landmarks) falls back to the screen path.
+                // One Euro mode uses the same 3D bone directions (only the filter differs); no world landmarks
+                // (MoveNet) falls back to the screen path.
                 PoseAvatar3D.Filter = BoneFilterMode.OneEuro;
-                Fill(); t += .08f; avatar.ApplyPose(pose, t, .08f);
+                for (int k = 0; k < 10; k++) { Fill(); t += .08f; avatar.ApplyPose(pose, t, .08f); }
+                Assert.That(avatar.BoneLive(PoseAvatar3D.BoneLUpperArm), Is.True);
+                Assert.That(AngleRad(avatar.BoneOutput(PoseAvatar3D.BoneLUpperArm), Vector3.left) * Mathf.Rad2Deg, Is.LessThan(8f));
+                Fill(); pose.hasWorld = false; t += .08f; avatar.ApplyPose(pose, t, .08f);
                 Assert.That(avatar.BoneLive(PoseAvatar3D.BoneLUpperArm), Is.False);
             }
             finally

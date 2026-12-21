@@ -132,7 +132,21 @@ namespace FamilyAdventure.Presentation
         }
         const float RootBoundary = .04f, RootHold = .15f, RootGlide = .06f;
         const float ElbowBoundary = .045f, ElbowHold = .1f, ElbowGlide = .05f;
-        StillLock rootLock, elbowLockL, elbowLockR;
+        StillLock rootLock, elbowLockL, elbowLockR, scaleLock;
+        const float ScaleBoundary = .04f, ScaleHold = .3f, ScaleGlide = .15f;
+        float refScale;
+        /// <summary>Distance to the camera relative to the first tracked frame (1 = same, 2 = twice as far), from
+        /// the foreshortening-corrected body size. A monocular estimate: good for "closer / farther", not metres.</summary>
+        public float RelativeDistance => refScale > 0f && bodyScale > 0f ? refScale / bodyScale : 1f;
+        public float BodyScale => bodyScale;
+
+        // Share of a bone that lies in the picture plane (1 = flat to the camera), from its 3D direction; at least `min`.
+        float InPlane(int bone, float min)
+        {
+            if (!BoneLive(bone)) return 1f;
+            Vector3 d = boneDisplay[bone];
+            return Mathf.Clamp(Mathf.Sqrt(Mathf.Max(0f, 1f - d.z * d.z)), min, 1f);
+        }
         Vector3 lastElbowL, lastElbowR;
         public Vector3 ElbowPoint(int side) => side < 0 ? lastElbowL : lastElbowR;
         static bool StillLocks => Filter != BoneFilterMode.Raw;
@@ -200,12 +214,18 @@ namespace FamilyAdventure.Presentation
         public BoneNoise Noise(int bone) => boneNoise[bone];
         public SphereKalman BoneKalman(int bone) => boneFilter[bone];
         public Vector3 BoneDirection(int bone) => boneDisplay[bone];
+        // Filter output for each bone in the active mode (Kalman S², One Euro on the 3D direction, or raw), before
+        // display smoothing. This is what the research CSV records.
+        readonly Vector3[] boneOut = new Vector3[BoneCount];
+        readonly OneEuroFilter[] boneEuro = new OneEuroFilter[BoneCount * 3];
+        public Vector3 BoneOutput(int bone) => boneOut[bone];
+        public bool BoneHasOutput(int bone) => bonesActive && boneSeen[bone];
         public Quaternion TorsoRotation => smoothTorsoRot;
         public Quaternion HeadRotation => smoothHeadRot;
         public bool BoneLive(int bone) => bonesActive && boneSeen[bone] && boneUnseenAge[bone] <= HoldTime;
         // Time spent in the bone filter (K2 + K3, all 12 bones) for the latest pose sample, in milliseconds.
         public double FilterMilliseconds { get; private set; }
-        // Bone filter is running on world landmarks for the latest sample (Kalman S² mode with BlazePose).
+        // Bone directions come from world landmarks for the latest sample (any filter mode, BlazePose only).
         public bool BonesActive => bonesActive;
         // Result of the last still calibration (sigma x/y/z in mm, eigen ratio, samples per bone), for logs and CSV.
         public string CalibrationSummary { get; private set; } = "";
@@ -258,7 +278,8 @@ namespace FamilyAdventure.Presentation
             for (int i = 0; i < 4; i++)
             {
                 limbFilterX[i] = new OneEuroFilter(1.6f, .015f, 1f);
-                if (i == 0) for (int b = 0; b < BoneCount; b++) { boneFilter[b] = new SphereKalman(); boneNoise[b] = new BoneNoise(); }
+                if (i == 0) for (int b = 0; b < BoneCount; b++) { boneFilter[b] = new SphereKalman(); boneNoise[b] = new BoneNoise();
+                    for (int c = 0; c < 3; c++) boneEuro[b * 3 + c] = new OneEuroFilter(BoneEuroMinCutoff, BoneEuroBeta, 1f); }
                 limbFilterY[i] = new OneEuroFilter(1.6f, .015f, 1f);
             }
 
@@ -614,7 +635,8 @@ namespace FamilyAdventure.Presentation
             hasPalm[0] = hasPalm[1] = hasFootYaw[0] = hasFootYaw[1] = false;
             bonesActive = false; lastBoneTime = -1f;
             hasFloor = false; groundShift = 0f; hipTrust = 1f;
-            rootLock.Reset(); elbowLockL.Reset(); elbowLockR.Reset();
+            rootLock.Reset(); elbowLockL.Reset(); elbowLockR.Reset(); scaleLock.Reset(); refScale = 0f;
+            for (int e = 0; e < boneEuro.Length; e++) boneEuro[e]?.Reset();
             for (int f = 0; f < 2; f++) { planted[f] = stepping[f] = hasPrevAnkle[f] = hasShownFootYaw[f] = false; plantWeight[f] = outsideTime[f] = 0f; }
             torsoRest = headRest = Quaternion.identity;
             for (int b = 0; b < BoneCount; b++) { boneSeen[b] = false; boneUnseenAge[b] = 0f; }
@@ -723,7 +745,7 @@ namespace FamilyAdventure.Presentation
             for (int b = 0; b < BoneCount; b++)
             {
                 if (!BoneLive(b)) continue;
-                Vector3 target = boneFilter[b].D;
+                Vector3 target = boneOut[b];
                 // No display smoothing without a filter, so the raw jitter is visible as it is.
                 boneDisplay[b] = snap || Filter == BoneFilterMode.Raw || boneDisplay[b].sqrMagnitude < .5f ? target : Vector3.Slerp(boneDisplay[b], target, alpha).normalized;
             }
@@ -833,11 +855,15 @@ namespace FamilyAdventure.Presentation
         // World landmarks are metric and hip-centred, so their depth differences mean the same thing at every
         // distance from the camera: use them (with dead zones) for body/head turn, palm facing and foot direction.
         // K3 per pose sample: bone direction from world landmarks -> predict -> gated update with K2 noise.
+        // One Euro on the 3D bone direction (per component, then normalised): the classic baseline on the same data.
+        const float BoneEuroMinCutoff = 1.2f, BoneEuroBeta = .5f;
+
         void UpdateBones(PoseResult pose, float timestamp, float dt)
         {
-            // Kalman S2 filters the bone directions; Raw uses the same bones but takes every sample as it is.
-            bool raw = Filter == BoneFilterMode.Raw;
-            bonesActive = (Filter == BoneFilterMode.KalmanS2 || raw) && pose.hasWorld;
+            // Every mode uses the same 3D bone directions from world landmarks and differs only in the filter:
+            // Kalman S² (K2 + K3), One Euro on the direction, or Raw (every sample as it is).
+            bool raw = Filter == BoneFilterMode.Raw, euro = Filter == BoneFilterMode.OneEuro;
+            bonesActive = pose.hasWorld;
             if (!bonesActive) { lastBoneTime = -1f; return; }
             float step = lastBoneTime >= 0f ? Mathf.Clamp(timestamp - lastBoneTime, 0f, .5f) : 0f;
             lastBoneTime = timestamp;
@@ -851,6 +877,20 @@ namespace FamilyAdventure.Presentation
                 float len = delta.magnitude;
                 Vector3 z = delta / len;
                 var kf = boneFilter[b];
+                if (euro)
+                {
+                    bool restart = !boneSeen[b] || boneUnseenAge[b] > HoldTime;
+                    Vector3 f = Vector3.zero;
+                    for (int c = 0; c < 3; c++)
+                    {
+                        var e = boneEuro[b * 3 + c];
+                        if (restart) e.Reset();
+                        f[c] = e.Filter(z[c], timestamp);
+                    }
+                    boneOut[b] = f.sqrMagnitude > 1e-6f ? f.normalized : z;
+                    boneSeen[b] = true; boneUnseenAge[b] = 0f;
+                    continue;
+                }
                 if (raw) kf.Reset(z);
                 else if (!kf.Initialized || !boneSeen[b] || boneUnseenAge[b] > HoldTime)
                 {
@@ -864,6 +904,7 @@ namespace FamilyAdventure.Presentation
                     boneNoise[b].Tangent(kf.E1, kf.E2, boneNoise[b].Calibrated ? boneNoise[b].Length : len, out double r11, out double r12, out double r22);
                     kf.Update(z, r11, r12, r22);
                 }
+                boneOut[b] = kf.D;
                 boneSeen[b] = true; boneUnseenAge[b] = 0f;
             }
         }
@@ -933,8 +974,7 @@ namespace FamilyAdventure.Presentation
         bool RawFrame(int upBone, int rightBone, out Quaternion rot)
         {
             rot = Quaternion.identity;
-            return boneFilter[upBone].Initialized && boneFilter[rightBone].Initialized && boneSeen[upBone] && boneSeen[rightBone]
-                && Frame(boneFilter[upBone].D, boneFilter[rightBone].D, out rot);
+            return boneSeen[upBone] && boneSeen[rightBone] && Frame(boneOut[upBone], boneOut[rightBone], out rot);
         }
 
         // K1: the game's still phase. Begin when the child is (again) standing still, add every pose sample while
@@ -1178,15 +1218,24 @@ namespace FamilyAdventure.Presentation
                 hipMid = hasLH || hasRH ? Vector3.Lerp(fromShoulders, hipMid, hipTrust) : fromShoulders;
             }
 
+            // Body size on screen = distance to the camera. A segment that tilts toward or away from the camera looks
+            // shorter on screen (foreshortening), which made the character shrink when the child bent or turned.
+            // The 3D bone direction says how much of it lies in the picture plane: divide that back out.
             float rawScale = bodyScale;
             if ((hasLS || hasRS) && hipsTrusted)
-                rawScale = Vector2.Distance(new Vector2(rawShoulderMid.x, rawShoulderMid.y), new Vector2(hipMid.x, hipMid.y));
+                rawScale = Vector2.Distance(new Vector2(rawShoulderMid.x, rawShoulderMid.y), new Vector2(hipMid.x, hipMid.y))
+                    / InPlane(BoneTorsoUp, .7f);
             else if (hasLS && hasRS)
-                rawScale = Vector2.Distance(new Vector2(rawLS.x, rawLS.y), new Vector2(rawRS.x, rawRS.y)) * 1.45f;
+                rawScale = Vector2.Distance(new Vector2(rawLS.x, rawLS.y), new Vector2(rawRS.x, rawRS.y)) * 1.45f
+                    / InPlane(BoneShoulderLine, .5f);
             float minScale = 70f / RefH * (2f * halfH);
             float maxScale = 260f / RefH * (2f * halfH);
             rawScale = Mathf.Clamp(rawScale, minScale, maxScale);
             bodyScale = snap ? rawScale : Mathf.Lerp(bodyScale, rawScale, 1f - Mathf.Exp(-dt * ScaleSmoothRate));
+            // Distance (size) holds still through jitter like the root; it changes when the child really moves.
+            if (StillLocks && !snap) bodyScale = scaleLock.Step(new Vector3(bodyScale, 0f, 0f), ScaleBoundary * bodyScale, ScaleHold, ScaleGlide, dt).x;
+            else scaleLock.Reset();
+            if (refScale <= 0f || snap) refScale = bodyScale;
             float s = bodyScale;
             bodyScalePx = s / (2f * halfH) * h;
 

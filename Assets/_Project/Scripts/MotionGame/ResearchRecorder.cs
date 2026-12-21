@@ -125,11 +125,13 @@ namespace FamilyAdventure.Presentation
             }
             for (int b = 0; b < PoseAvatar3D.BoneCount; b++)
             {
-                var kf = a3 != null && a3.BonesActive ? a3.BoneKalman(b) : null;
-                if (kf == null || !kf.Initialized || !p.found) { line.Append(",,,,,"); continue; }
-                var d = kf.D;
+                // Filter output of the active mode (Kalman S², One Euro or raw, all on the 3D direction); NIS only for Kalman.
+                if (a3 == null || !p.found || !a3.BoneHasOutput(b)) { line.Append(",,,,,"); continue; }
+                var d = a3.BoneOutput(b);
                 line.Append(','); Num(d.x, "0.000000"); line.Append(','); Num(d.y, "0.000000"); line.Append(','); Num(d.z, "0.000000");
-                line.Append(','); Num((float)kf.LastNis, "0.0000"); line.Append(',').Append(a3.BoneLive(b) ? '1' : '0');
+                line.Append(',');
+                if (PoseAvatar3D.Filter == BoneFilterMode.KalmanS2) Num((float)a3.BoneKalman(b).LastNis, "0.0000");
+                line.Append(',').Append(a3.BoneLive(b) ? '1' : '0');
             }
             writer.WriteLine(line.ToString());
             if (++Rows % 25 == 0) writer.Flush();

@@ -94,6 +94,16 @@ Spesifikasi sumber: `docs/motion/` (GDD Star Catch, Follow the Line, Avoid the R
     telinga kiri→kanan). Dua arah per segmen dijadikan orientasi penuh dengan Gram-Schmidt; sisa kemiringan saat
     kalibrasi diam (maks. 20°) dianggap pose istirahat dan dikoreksi. Batas kartun: condong 35°, putar badan 70°,
     kepala 40° dari badan. Posisi akar (pinggul di layar) tetap dari titik 2D + One Euro karena itu translasi.
+  - **Semua mode filter memakai arah tulang 3D yang sama** (world landmarks); bedanya hanya filternya: Kalman S²,
+    One Euro pada arah 3D (per komponen lalu dinormalkan, min cutoff 1,2, beta 0,5), atau Tanpa filter (mentah).
+    Jadi perbandingan E3 adil: data sama, filter beda. CSV merekam keluaran filter mode aktif (`dx,dy,dz`); kolom
+    `nis` hanya terisi di mode Kalman. MoveNet (tanpa world landmarks) tetap memakai jalur 2D.
+  - **Jarak / ukuran badan 3D-aware**: ukuran badan di layar (= jarak ke kamera) dibagi bagian tulang yang sejajar
+    bidang gambar (dari arah 3D badan, min 0,7; garis bahu min 0,5), jadi karakter tidak mengecil saat anak
+    membungkuk atau berputar. Ukuran juga memakai kunci diam (batas 4%, 0,3 detik, meluncur 0,15 detik).
+    `RelativeDistance` = jarak relatif terhadap frame pertama (perkiraan monokular, bukan meter). Posisi maju-mundur
+    tidak digambar terpisah: dari kamera depan, karakter di kedalaman z dengan ukuran tetap terlihat persis sama
+    dengan karakter di z = 0 yang diskalakan.
     Komponen:
     K1 `StillCalibrator` mengukur kovarians 3×3 vektor tulang selama 5 detik diam saat mapping (dari selisih
     antar-frame, supaya goyangan badan tidak terhitung), K2 `BoneNoise.Tangent` meneruskannya ke kovarians 2×2
