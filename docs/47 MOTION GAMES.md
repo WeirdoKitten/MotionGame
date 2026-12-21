@@ -44,6 +44,12 @@ Spesifikasi sumber: `docs/motion/` (GDD Star Catch, Follow the Line, Avoid the R
 - Tampilan pemain setelah mapping: selalu **Karakter 3D** (tombol pilihan di menu disembunyikan dulu; `MotionGame.UseAvatar3D = false` untuk skeleton). Pilihan: Karakter 3D (`PoseAvatar3D`, filter Kalman S² atau One Euro) atau
   **Skeleton** (`PoseSkeleton`): garis dan titik sendi tepat di posisi yang dilaporkan model (One Euro 2D, sendi yang
   melompat terlalu jauh dari induknya ditarik ke panjang tulang wajar). Karakter 2D kartun sudah dihapus.
+- Karakter 3D berdiri di **lantai**: tinggi lantai = tinggi telapak kaki terbawah, bergerak pelan (hanya diperbarui
+  saat kedua kaki terdeteksi). Seluruh badan digeser sedikit (maks 0,3 panjang badan) supaya telapak terbawah tepat di
+  lantai: kaki tumpu tetap menapak saat satu kaki diangkat, dan getaran pinggul tidak membuat badan naik-turun. Lompat
+  jelas (kedua kaki terdeteksi, > 0,18 panjang badan di atas lantai) boleh lepas dari lantai. Kaki yang tidak terdeteksi
+  berdiri lurus ke bawah (bukan ikut miring badan) dan badan hanya ditarik turun, tidak diangkat (jongkok tetap terlihat).
+  Bayangan selalu di lantai. Animasi naik-turun saat diam dihapus.
 
 ## Kalibrasi dan tangan/kaki (update)
 

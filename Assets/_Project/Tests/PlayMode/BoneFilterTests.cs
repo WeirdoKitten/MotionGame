@@ -195,6 +195,61 @@ namespace FamilyAdventure.PlayTests
             Assert.That(AngleRad(kf.D, jumped) * Mathf.Rad2Deg, Is.LessThan(5f), "a jump that persists is followed");
         }
 
+        [UnityTest] public IEnumerator Avatar3D_StandsOnTheFloor()
+        {
+            var previous = PoseAvatar3D.Filter;
+            PoseAvatar3D.Filter = BoneFilterMode.OneEuro;
+            var canvasGo = new GameObject("FloorCanvas", typeof(RectTransform), typeof(Canvas), typeof(UnityEngine.UI.CanvasScaler));
+            canvasGo.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
+            var avatar = PoseAvatar3D.Create(canvasGo.transform);
+            try
+            {
+                var pose = new PoseResult();
+                void Set(PoseJoint j, Vector3 world) { pose.joints[(int)j] = new Vector2(.5f + world.x * .3f, .45f + world.y * .4f); pose.jointSeen[(int)j] = true; pose.world[(int)j] = world; }
+                void Fill(float lift, Vector3 leftKnee, Vector3 leftAnkle, bool legs)
+                {
+                    var up = new Vector3(0, lift, 0);
+                    pose.Clear(); pose.found = true; pose.hasWorld = true;
+                    Set(PoseJoint.Nose, new Vector3(0, .62f, -.08f) + up); Set(PoseJoint.LeftEar, new Vector3(-.07f, .64f, 0) + up); Set(PoseJoint.RightEar, new Vector3(.07f, .64f, 0) + up);
+                    Set(PoseJoint.LeftShoulder, new Vector3(-.17f, .45f, 0) + up); Set(PoseJoint.RightShoulder, new Vector3(.17f, .45f, 0) + up);
+                    Set(PoseJoint.LeftElbow, new Vector3(-.2f, .2f, 0) + up); Set(PoseJoint.LeftWrist, new Vector3(-.22f, -.03f, 0) + up);
+                    Set(PoseJoint.RightElbow, new Vector3(.2f, .2f, 0) + up); Set(PoseJoint.RightWrist, new Vector3(.22f, -.03f, 0) + up);
+                    Set(PoseJoint.LeftHip, new Vector3(-.1f, 0, 0) + up); Set(PoseJoint.RightHip, new Vector3(.1f, 0, 0) + up);
+                    if (legs)
+                    {
+                        Set(PoseJoint.LeftKnee, leftKnee + up); Set(PoseJoint.RightKnee, new Vector3(.1f, -.42f, 0) + up);
+                        Set(PoseJoint.LeftAnkle, leftAnkle + up); Set(PoseJoint.RightAnkle, new Vector3(.1f, -.82f, 0) + up);
+                    }
+                    pose.hips = new Vector2(.5f, .45f + lift * .4f);
+                }
+                float t = .1f;
+                IEnumerator Run(float seconds) { for (float e = 0; e < seconds; e += .08f) { t += .08f; avatar.ApplyPose(pose, t, .08f); yield return null; } }
+
+                Fill(0, new Vector3(-.1f, -.42f, 0), new Vector3(-.1f, -.82f, 0), true);
+                yield return Run(1f);
+                Assert.That(avatar.HasFloor, Is.True);
+                Assert.That(Mathf.Abs(avatar.SoleGap), Is.LessThan(.02f), "standing: soles on the floor");
+
+                // One foot up: the other one still stands on the floor.
+                Fill(0, new Vector3(-.1f, -.25f, -.25f), new Vector3(-.1f, -.55f, -.1f), true);
+                yield return Run(1f);
+                Assert.That(Mathf.Abs(avatar.SoleGap), Is.LessThan(.02f), "the supporting foot stays planted");
+                Assert.That(avatar.AnklePoint(-1).y, Is.GreaterThan(avatar.AnklePoint(1).y + .05f), "the lifted foot is up");
+
+                // Legs lost while the tracked body drifts up: legs stand straight down and are pulled back to the floor.
+                Fill(.08f, Vector3.zero, Vector3.zero, false);
+                yield return Run(1.6f);
+                Assert.That(Mathf.Abs(avatar.SoleGap), Is.LessThan(.03f), "no hovering when the legs are not seen");
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    Vector3 leg = avatar.AnklePoint(side) - avatar.HipPoint(side);
+                    Assert.That(Vector3.Angle(leg, Vector3.down), Is.LessThan(6f), "unseen leg hangs straight, not bent");
+                }
+            }
+            finally { PoseAvatar3D.Filter = previous; Object.Destroy(canvasGo); }
+            yield return null;
+        }
+
         [UnityTest] public IEnumerator Avatar3D_RawModeFollowsEachSampleUnsmoothed()
         {
             var previous = PoseAvatar3D.Filter;

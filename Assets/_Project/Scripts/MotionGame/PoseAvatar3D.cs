@@ -79,6 +79,20 @@ namespace FamilyAdventure.Presentation
         bool hasDisplay;
         bool hasLivePose;
         float animClock;
+
+        // Floor: a slowly moving sole height. The lower foot is kept on it (the whole body shifts a little), so the
+        // character stands instead of hovering and tracking jitter does not bob it up and down. A clear jump with
+        // both feet seen is allowed to leave the floor.
+        const float FloorRate = 1.5f, GroundShiftRate = 12f, SoleDrop = .14f, AirGap = .18f, MaxGroundShift = .3f;
+        bool hasFloor;
+        float floorY, groundShift;
+        Vector3 lastSoleL, lastSoleR, lastHipL, lastHipR, lastAnkleL, lastAnkleR;
+        public bool HasFloor => hasFloor;
+        /// <summary>Lower sole height minus the floor, in body heights (torso lengths); 0 = standing on it.</summary>
+        public float SoleGap => hasFloor ? (Mathf.Min(lastSoleL.y, lastSoleR.y) - floorY) / Mathf.Max(1e-4f, bodyScale) : 0f;
+        /// <summary>Last drawn hip and ankle of one leg (side -1 = left), stage space. For tests.</summary>
+        public Vector3 HipPoint(int side) => side < 0 ? lastHipL : lastHipR;
+        public Vector3 AnklePoint(int side) => side < 0 ? lastAnkleL : lastAnkleR;
         float prevCenterU = .5f;
         Quaternion smoothHeadRot = Quaternion.identity;
         Quaternion smoothTorsoRot = Quaternion.identity;
@@ -548,6 +562,7 @@ namespace FamilyAdventure.Presentation
             depthFromWorld = false; hasHeadBaseline = false;
             hasPalm[0] = hasPalm[1] = hasFootYaw[0] = hasFootYaw[1] = false;
             bonesActive = false; lastBoneTime = -1f;
+            hasFloor = false; groundShift = 0f;
             torsoRest = headRest = Quaternion.identity;
             for (int b = 0; b < BoneCount; b++) { boneSeen[b] = false; boneUnseenAge[b] = 0f; }
             for (int i = 0; i < PoseResult.JointCount; i++)
@@ -680,7 +695,7 @@ namespace FamilyAdventure.Presentation
 
             float moveMag = Mathf.Clamp01(Mathf.Abs(vx) * 2.2f);
             float stepWave = Mathf.Sin(animClock * 11f) * moveMag;
-            float idleBob = Mathf.Sin(animClock * 2.5f) * .006f;
+            float idleBob = 0f; // no idle bobbing: it read as floating
 
             float riseUv = Mathf.Clamp(jumpRise, -.45f, .5f) * .34f;
             float duckAmount = ducking ? .16f : Mathf.Max(0f, -riseUv);
@@ -1169,6 +1184,35 @@ namespace FamilyAdventure.Presentation
             ResolveLeg(-1, lh, hasLH ? rawLH : lh, up, right, forward, s, J, out Vector3 lKnee, out Vector3 lAnkle, out Vector3 lShoe);
             ResolveLeg(1, rh, hasRH ? rawRH : rh, up, right, forward, s, J, out Vector3 rKnee, out Vector3 rAnkle, out Vector3 rShoe);
 
+            // Stand on the floor: shift the whole body so the lower sole touches it.
+            bool lLegSeen = LegSeen(-1), rLegSeen = LegSeen(1);
+            float sole = Mathf.Min(lShoe.y, rShoe.y) - SoleDrop * s;
+            float gap = sole - floorY;
+            bool airborne = hasFloor && lLegSeen && rLegSeen && gap > AirGap * s;
+            if (lLegSeen && rLegSeen)
+            {
+                if (!hasFloor || snap) { floorY = sole; hasFloor = true; }
+                else if (!airborne) floorY = Mathf.Lerp(floorY, sole, 1f - Mathf.Exp(-dt * FloorRate));
+            }
+            float targetShift = 0f;
+            if (hasFloor && !airborne)
+            {
+                targetShift = floorY - sole;
+                // Legs guessed (not seen): only pull a hovering body down, never lift a ducking one.
+                if (!(lLegSeen && rLegSeen)) targetShift = Mathf.Min(0f, targetShift);
+                targetShift = Mathf.Clamp(targetShift, -MaxGroundShift * s, MaxGroundShift * s);
+            }
+            groundShift = snap ? targetShift : Mathf.Lerp(groundShift, targetShift, 1f - Mathf.Exp(-dt * GroundShiftRate));
+            if (Mathf.Abs(groundShift) > 1e-6f)
+            {
+                Vector3 g = new Vector3(0f, groundShift, 0f);
+                hipMid += g; rawShoulderMid += g; shoulderMid += g; ls += g; rs += g; lh += g; rh += g;
+                lElbow += g; lWrist += g; lHand += g; rElbow += g; rWrist += g; rHand += g;
+                lKnee += g; lAnkle += g; lShoe += g; rKnee += g; rAnkle += g; rShoe += g;
+            }
+            lastSoleL = lShoe - new Vector3(0f, SoleDrop * s, 0f); lastSoleR = rShoe - new Vector3(0f, SoleDrop * s, 0f);
+            lastHipL = lh; lastHipR = rh; lastAnkleL = lAnkle; lastAnkleR = rAnkle;
+
             // Head sits snugly on top of the shoulders (no floating gap); nose and ears only tilt/turn it.
             Vector3 headUp = up;
             if (JointAvailable((int)PoseJoint.Nose))
@@ -1219,8 +1263,8 @@ namespace FamilyAdventure.Presentation
                 headCenter = shoulderMid + headUp * (headDia * .42f);
             }
 
-            // Ground shadow below lower shoe.
-            float groundY = Mathf.Min(lShoe.y, rShoe.y) - s * .14f;
+            // Ground shadow on the floor (or below the lower shoe before there is one).
+            float groundY = hasFloor ? floorY : Mathf.Min(lShoe.y, rShoe.y) - s * SoleDrop;
             shadowTr.localPosition = new Vector3((lShoe.x + rShoe.x) * .5f, groundY, (lShoe.z + rShoe.z) * .5f);
             shadowTr.localScale = new Vector3(s * 1.15f * shadowScaleHint, s * .42f * shadowScaleHint, 1f);
 
@@ -1403,6 +1447,14 @@ namespace FamilyAdventure.Presentation
             hand = wrist + handDir * (HandSize * .34f * s);
         }
 
+        /// <summary>The leg's lower half is really tracked (ankle seen, or a live filtered shin).</summary>
+        bool LegSeen(int side)
+        {
+            int ankleIdx = side < 0 ? (int)PoseJoint.LeftAnkle : (int)PoseJoint.RightAnkle;
+            int shin = (side < 0 ? BoneLThigh : BoneRThigh) + 1;
+            return JointAvailable(ankleIdx) || BoneLive(shin);
+        }
+
         void ResolveLeg(int side, Vector3 hip, Vector3 rawHip, Vector3 up, Vector3 right, Vector3 forward, float s,
             System.Func<int, Vector3> jPos, out Vector3 knee, out Vector3 ankle, out Vector3 shoe)
         {
@@ -1427,8 +1479,10 @@ namespace FamilyAdventure.Presentation
             }
             else
             {
-                knee = hip + standing.normalized * thigh;
-                ankle = knee - up * shin + forward * (.04f * s);
+                // Not seen: stand straight down (world down, not the torso's lean) with a small stance.
+                Vector3 down = (Vector3.down + sideVec * .05f).normalized;
+                knee = hip + down * thigh;
+                ankle = knee + Vector3.down * shin;
             }
             int bt = side < 0 ? BoneLThigh : BoneRThigh;
             if (BoneLive(bt))
