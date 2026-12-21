@@ -23,9 +23,10 @@ namespace FamilyAdventure.Presentation
         void Build()
         {
             root = MotionUi.Canvas(transform, "Mission menu", 40);
-            // A game scene, softly darkened, behind the cards (filled without stretching).
-            var back = MotionUi.Fill(root, "Background", "bg-star"); UiKit.Anchor(back.rectTransform, 0, 0, 1, 1);
-            var dim = UiKit.Panel("Dim", root, new Color(.04f, .1f, .07f, .62f)); UiKit.Anchor(dim, 0, 0, 1, 1);
+            // A blurred, softly darkened game scene behind the cards (filled without stretching). The blur is baked into
+            // bg-menu.png (bg-star blurred), so phones do no blur work.
+            var back = MotionUi.Fill(root, "Background", "bg-menu"); UiKit.Anchor(back.rectTransform, 0, 0, 1, 1);
+            var dim = UiKit.Panel("Dim", root, new Color(.04f, .1f, .07f, .5f)); UiKit.Anchor(dim, 0, 0, 1, 1);
             var title = UiKit.Banner(root, "Misi Gerak", 46); UiKit.Anchor((RectTransform)title.transform.parent, .33f, .79f, .67f, .93f);
             // Five quick taps on the title open the researcher panel.
             var titleButton = title.transform.parent.gameObject.AddComponent<Button>(); titleButton.transition = Selectable.Transition.None;
