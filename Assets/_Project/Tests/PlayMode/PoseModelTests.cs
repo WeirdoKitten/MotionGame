@@ -20,7 +20,7 @@ namespace FamilyAdventure.PlayTests
             var small = new Texture2D(640, 360, TextureFormat.RGBA32, false); RenderTexture.active = frame; small.ReadPixels(new Rect(0, 0, 640, 360), 0, 0); small.Apply(); RenderTexture.active = null;
             var pixels = small.GetPixels32();
             var report = new StringBuilder("# Pose model comparison\n\nPhoto: BlazePose sample (handstand), 640x360, CPU backend. Points are mirrored screen UV.\n\n| Model | first run ms | avg ms (10 runs) | left hand | right hand | left foot | right foot |\n|---|---|---|---|---|---|---|\n");
-            foreach (var kind in new[] { PoseModelKind.BlazePose, PoseModelKind.BlazePoseFull, PoseModelKind.MoveNet })
+            foreach (var kind in new[] { PoseModelKind.BlazePose, PoseModelKind.BlazePoseFull, PoseModelKind.BlazePoseHeavy, PoseModelKind.MoveNet })
             {
                 using var tracker = PoseTracker.Create(kind);
                 var result = new PoseResult();

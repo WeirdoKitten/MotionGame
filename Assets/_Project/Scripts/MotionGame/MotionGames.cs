@@ -81,11 +81,12 @@ namespace FamilyAdventure.Presentation
         // Research settings, shown on the researcher panel.
         public static void CycleModel()
         {
-            // BlazePose Lite -> BlazePose Full -> MoveNet -> camera motion only -> BlazePose Lite (for comparing).
+            // BlazePose Lite -> Full -> Heavy -> MoveNet -> Lite. Camera motion is not a choice: it is the automatic
+            // fallback when a pose model cannot load or fails on the device.
             var current = MotionSensor.PreferredModel;
             MotionSensor.PreferredModel = current == PoseModelKind.BlazePose ? PoseModelKind.BlazePoseFull
-                : current == PoseModelKind.BlazePoseFull ? PoseModelKind.MoveNet
-                : current == PoseModelKind.MoveNet ? (PoseModelKind?)null : PoseModelKind.BlazePose;
+                : current == PoseModelKind.BlazePoseFull ? PoseModelKind.BlazePoseHeavy
+                : current == PoseModelKind.BlazePoseHeavy ? PoseModelKind.MoveNet : PoseModelKind.BlazePose;
         }
         public static void CycleFilter() =>
             PoseAvatar3D.Filter = PoseAvatar3D.Filter == BoneFilterMode.KalmanS2 ? BoneFilterMode.OneEuro : BoneFilterMode.KalmanS2;

@@ -56,7 +56,10 @@ Spesifikasi sumber: `docs/motion/` (GDD Star Catch, Follow the Line, Avoid the R
   - BlazePose (Google MediaPipe, dari `unity/inference-engine-blaze-pose`, Apache-2.0): `pose_detection.onnx`
     (15,1 MB) + `pose_landmarks_lite.onnx` (5,5 MB) + `anchors.csv`. 33 titik; dipakai ujung jari telunjuk dan
     ujung kaki. Opsi **BlazePose Full**: `pose_landmarks_full.onnx` (12,8 MB, `pose_landmarks_detector_full.onnx`
-    dari repo yang sama), lebih akurat tapi lebih lambat. Dipilih di menu: Lite → Full → MoveNet → Gerak kamera.
+    dari repo yang sama), lebih akurat tapi lebih lambat. Opsi **BlazePose Heavy**: `pose_landmarks_heavy.onnx`
+    (55,2 MB, `pose_landmarks_detector_heavy.onnx`), paling akurat dan paling lambat (untuk perbandingan/E1, kurang
+    cocok untuk dimainkan di HP). Dipilih di menu: Lite → Full → Heavy → MoveNet. Gerak kamera bukan pilihan lagi:
+    hanya cadangan otomatis saat model gagal dimuat atau error.
   - World landmarks BlazePose (output `Identity_4`, 39×3, meter, berpusat di pinggul) dipakai karakter 3D untuk
     putaran badan/kepala, arah telapak tangan (pergelangan, telunjuk, kelingking) dan arah sepatu (tumit, ujung
     kaki). Badan dan kepala tetap diletakkan dari titik layar 2D.

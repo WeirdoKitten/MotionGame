@@ -7,7 +7,8 @@ namespace FamilyAdventure.Presentation
 {
     // BlazePose = BlazePose Lite (fast); BlazePoseFull = same pipeline with the larger, more accurate landmarker.
     // New values go at the end so stored values keep their meaning.
-    public enum PoseModelKind { BlazePose, MoveNet, BlazePoseFull }
+    // BlazePoseHeavy = the largest landmarker (most accurate, slowest; 55 MB).
+    public enum PoseModelKind { BlazePose, MoveNet, BlazePoseFull, BlazePoseHeavy }
 
     public enum PoseJoint
     {
@@ -80,8 +81,12 @@ namespace FamilyAdventure.Presentation
     {
         const string Folder = "Motion/Pose/";
         public abstract PoseModelKind Kind { get; }
-        public static PoseTracker Create(PoseModelKind kind) => kind == PoseModelKind.MoveNet ? new MoveNetTracker() : new BlazePoseTracker(kind == PoseModelKind.BlazePoseFull);
-        public static string Label(PoseModelKind kind) => kind == PoseModelKind.BlazePoseFull ? "BlazePose Full" : kind == PoseModelKind.BlazePose ? "BlazePose Lite" : "MoveNet";
+        public static PoseTracker Create(PoseModelKind kind) => kind == PoseModelKind.MoveNet ? new MoveNetTracker() : new BlazePoseTracker(kind);
+        public static string Label(PoseModelKind kind) => kind switch
+        {
+            PoseModelKind.BlazePose => "BlazePose Lite", PoseModelKind.BlazePoseFull => "BlazePose Full",
+            PoseModelKind.BlazePoseHeavy => "BlazePose Heavy", _ => "MoveNet",
+        };
         public abstract void Run(Color32[] pixels, int width, int height, PoseResult result);
         public abstract void Dispose();
         protected static Model Load(string name)
@@ -138,13 +143,13 @@ namespace FamilyAdventure.Presentation
         readonly float[,] anchors = new float[Anchors, 2];
         readonly float[] detectorInput = new float[DetectorSize * DetectorSize * 3], landmarkInput = new float[LandmarkSize * LandmarkSize * 3];
         readonly string landmarkOutput, worldOutput;
-        readonly bool full;
-        public override PoseModelKind Kind => full ? PoseModelKind.BlazePoseFull : PoseModelKind.BlazePose;
-        public BlazePoseTracker(bool full = false)
+        readonly PoseModelKind kind;
+        public override PoseModelKind Kind => kind;
+        public BlazePoseTracker(PoseModelKind kind = PoseModelKind.BlazePose)
         {
-            this.full = full;
+            this.kind = kind;
             detector = new Worker(Load("pose_detection"), BackendType.CPU);
-            var landmarks = Load(full ? "pose_landmarks_full" : "pose_landmarks_lite");
+            var landmarks = Load(kind == PoseModelKind.BlazePoseHeavy ? "pose_landmarks_heavy" : kind == PoseModelKind.BlazePoseFull ? "pose_landmarks_full" : "pose_landmarks_lite");
             landmarkOutput = landmarks.outputs.Exists(o => o.name == "Identity") ? "Identity" : landmarks.outputs[0].name;
             // Identity_4: 39 world landmarks x (x, y, z) in metres, in the rotated crop's frame.
             worldOutput = landmarks.outputs.Exists(o => o.name == "Identity_4") ? "Identity_4" : null;
