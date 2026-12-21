@@ -10,7 +10,7 @@ namespace FamilyAdventure.Presentation
     // misses only get a light cue.
     public sealed class MotionMissionMenu : MonoBehaviour
     {
-        public static readonly string[] Titles = { "Tangkap Bintang", "Ikuti Garis", "Hindari Batu", "Lompat & Jongkok" };
+        public static readonly string[] Titles = { "Catch the Star", "Follow the Line", "Avoid the Rock", "Jump & Duck" };
         static readonly string[] Backgrounds = { "bg-star", "bg-line", "bg-rock", "bg-jump" };
         static readonly Color32[] PlateColors = { new Color32(240, 182, 64, 255), new Color32(98, 166, 66, 255), new Color32(204, 140, 76, 255), new Color32(84, 104, 196, 255) };
         Action closed;

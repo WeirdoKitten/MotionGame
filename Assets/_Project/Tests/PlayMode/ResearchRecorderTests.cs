@@ -165,7 +165,7 @@ namespace FamilyAdventure.PlayTests
                 ResearchMode.RecordGames = true;
                 menu.Play(0); yield return null;
                 Assert.That(menu.Current.Recording, Is.Not.Null);
-                Assert.That(Path.GetFileName(menu.Current.Recording.FilePath), Does.Contain("tangkap-bintang"));
+                Assert.That(Path.GetFileName(menu.Current.Recording.FilePath), Does.Contain("catch-the-star"));
                 menu.Current.Quit(); yield return null;
                 Assert.That(ResearchMode.FileCount(), Is.EqualTo(1));
                 menu.Close(); yield return null;

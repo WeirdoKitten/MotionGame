@@ -4,9 +4,9 @@ Spesifikasi sumber: `docs/motion/` (GDD Star Catch, Follow the Line, Avoid the R
 
 ## Alur
 - Menu utama: ketuk **rumah telur** di latar → panel **Misi Gerak** dengan 4 kartu:
-  1. Tangkap Bintang, 2. Ikuti Garis, 3. Hindari Batu, 4. Lompat & Jongkok.
+  1. Catch the Star, 2. Follow the Line, 3. Avoid the Rock, 4. Jump & Duck.
 - Kartu: gambar dengan sudut membulat, diisi tanpa ditarik (`AspectFill`, dipotong rata di tepi) dan digambar di
-  bawah daun/bunga; papan judul berwarna dengan teks putih bergaris. Ornamen sudah dibersihkan dari sisa latar putih.
+  bawah daun/bunga; papan judul berwarna dengan teks putih bergaris. Ornamen sudah dibersihkan dari sisa latar putih (tepi dan kantong di celah daun; tekstur pakai Alpha Is Transparency).
 - Selama pengembangan, tombol **Deteksi** dan **Filter** tetap di menu (juga ada di panel Mode Peneliti).
   Tombol tutup harus **ditahan 1 detik** (cincin terisi; ketukan singkat memunculkan "Tahan untuk keluar").
 - Tiap game: hitung mundur 3-2-1 → main 60 detik → layar "Hebat!" (jumlah bintang, Main lagi / Misi lain).
