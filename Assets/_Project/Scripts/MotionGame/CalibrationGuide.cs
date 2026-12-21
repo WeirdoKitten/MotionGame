@@ -13,7 +13,7 @@ namespace FamilyAdventure.Presentation
         public const int PartCount = 6;
         const float Stroke = 7f, Shadow = 5f, Blend = 24f;
         // Figure height as a share of the screen height, and the screen height of the figure's centre.
-        const float FigureHeightShare = .76f, FigureWidthShare = .94f, FigureCenterY = .42f; // top at .80, under the hint text
+        const float FigureHeightShare = .86f, FigureWidthShare = .94f, FigureCenterY = .46f; // .03 to .89, under the hint text at the top
 
         // Template (child proportions: big head, short legs; wingspan about equal to height). "Left" is the
         // screen-left side, which is the child's own left in the mirrored picture.

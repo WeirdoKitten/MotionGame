@@ -24,6 +24,9 @@ namespace FamilyAdventure.Presentation
             root = MotionUi.Canvas(transform, "Mission menu", 40);
             var dim = UiKit.Panel("Dim", root, new Color(.05f, .12f, .08f, .45f)); UiKit.Anchor(dim, 0, 0, 1, 1);
             var title = UiKit.Banner(root, "Misi Gerak", 46); UiKit.Anchor((RectTransform)title.transform.parent, .33f, .79f, .67f, .93f);
+            // Five quick taps on the title open the researcher panel (hidden from children).
+            var titleButton = title.transform.parent.gameObject.AddComponent<Button>(); titleButton.transition = Selectable.Transition.None;
+            titleButton.onClick.AddListener(TitleTapped);
             for (int i = 0; i < Titles.Length; i++)
             {
                 int index = i;
@@ -74,8 +77,28 @@ namespace FamilyAdventure.Presentation
             });
         }
         public static string FilterName(BoneFilterMode mode) => mode == BoneFilterMode.KalmanS2 ? "Filter: Kalman S\u00b2" : "Filter: One Euro";
-        public static string AvatarModeName(bool is3D) => is3D ? "Karakter: 3D" : "Karakter: 2D";
+        public static string AvatarModeName(bool is3D) => is3D ? "Tampilan: Karakter 3D" : "Tampilan: Skeleton";
         public static string ModelName(PoseModelKind? kind) => kind.HasValue ? "Deteksi: " + PoseTracker.Label(kind.Value) : "Deteksi: Gerak kamera";
+        int titleTaps; float firstTap;
+        RectTransform researchPanel;
+        public bool ResearchPanelOpen => researchPanel != null && researchPanel.gameObject.activeSelf;
+        public void TitleTapped()
+        {
+            if (Time.unscaledTime - firstTap > 3f) { titleTaps = 0; firstTap = Time.unscaledTime; }
+            if (++titleTaps < 5) return;
+            titleTaps = 0;
+            if (researchPanel == null) researchPanel = ResearchPanel.Build(root, PlayRecording);
+            researchPanel.gameObject.SetActive(true); researchPanel.SetAsLastSibling();
+        }
+        // The scripted recording session for the thesis experiments, opened from the researcher panel.
+        public void PlayRecording()
+        {
+            if (researchPanel != null) researchPanel.gameObject.SetActive(false);
+            root.gameObject.SetActive(false);
+            var host = new GameObject("Recording session"); host.transform.SetParent(transform, false);
+            Current = host.AddComponent<RecordingSession>();
+            Current.Begin(Backgrounds[0], "Rekaman", () => { Current = null; root.gameObject.SetActive(true); });
+        }
         public void Play(int index)
         {
             root.gameObject.SetActive(false);
@@ -147,6 +170,7 @@ namespace FamilyAdventure.Presentation
         // T-pose silhouette shown over the camera while mapping (null until built).
         public CalibrationGuide Shape { get; private set; }
         public MotionSensor Sensor { get; private set; }
+        // On screen after mapping: the 3D character (true) or the pose skeleton (false).
         public static bool UseAvatar3D = true;
         public PoseAvatar Avatar { get; private set; }
         public float CameraAlpha => preview != null ? preview.color.a : 0f;
@@ -174,10 +198,34 @@ namespace FamilyAdventure.Presentation
         }
         public float AvatarAlpha => avatarGroup != null ? avatarGroup.alpha : 0f;
         Action finished;
+        string title;
+        RectTransform cueHome;
+        // While mapping the hint sits at the very top (no timer then), above the large silhouette; in play it goes
+        // back under the timer bar.
+        void PlaceCue(bool mapping)
+        {
+            if (cueHome == null) return;
+            cueHome.anchorMin = new Vector2(.15f, mapping ? .905f : .8f); cueHome.anchorMax = new Vector2(.85f, mapping ? .99f : .9f);
+        }
+        // Research recording (CSV of every pose run); null unless the researcher switched it on.
+        protected LandmarkRecorder Recorder { get; private set; }
+        public LandmarkRecorder Recording => Recorder;
+        protected virtual bool AlwaysRecord => false;
+        // Round length (the recording session runs its script instead of the usual minute).
+        protected virtual float RoundTime => PlayTime;
+        // Segment label written to the CSV for the current moment.
+        protected virtual string PlaySegment => "main";
+        public string Segment => State switch
+        {
+            Phase.Calibrate => Calibration > 0 ? "mapping_diam" : "mapping",
+            Phase.Ready => "hitung_mundur",
+            Phase.Play => PlaySegment,
+            _ => "selesai",
+        };
         protected abstract string Instruction { get; }
         public void Begin(string background, string title, Action onFinished)
         {
-            finished = onFinished;
+            finished = onFinished; this.title = title;
             Sensor = gameObject.AddComponent<MotionSensor>();
             root = MotionUi.Canvas(transform, title, 45);
             var back = MotionUi.Picture(root, "Background", background); back.preserveAspect = false; back.raycastTarget = true; UiKit.Anchor(back.rectTransform, 0, 0, 1, 1);
@@ -185,7 +233,7 @@ namespace FamilyAdventure.Presentation
             // it fades out together with the character fading in over the game background.
             preview = UiKit.Rect("Camera", root).gameObject.AddComponent<RawImage>(); UiKit.Anchor(preview.rectTransform, 0, 0, 1, 1);
             preview.uvRect = new Rect(1, 0, -1, 1); preview.raycastTarget = false; preview.color = Color.clear;
-            Avatar = UseAvatar3D ? (PoseAvatar)PoseAvatar3D.Create(root) : PoseAvatar2D.Create(root);
+            Avatar = UseAvatar3D ? (PoseAvatar)PoseAvatar3D.Create(root) : PoseSkeleton.Create(root);
             // Hidden while mapping (the child sees the camera), faded in once mapping is done. It keeps tracking
             // while hidden so the bone filter is calibrated and settled when it appears.
             avatarGroup = Avatar.gameObject.AddComponent<CanvasGroup>();
@@ -199,6 +247,7 @@ namespace FamilyAdventure.Presentation
             var star = MotionUi.Picture(hud, "Score star", "star"); UiKit.Anchor(star.rectTransform, .02f, .885f, .08f, .975f);
             scoreText = Text(hud, "0", 46, .085f, .885f, .165f, .975f); scoreText.alignment = TextAnchor.MiddleLeft;
             cue = Text(root, Instruction, 34, .15f, .8f, .85f, .9f);
+            cueHome = cue.rectTransform;
             countdown = Text(root, "3", 150, .3f, .3f, .7f, .7f);
             MotionUi.Close(root, Quit);
             modelText = Text(root, "", 20, .7f, .01f, .99f, .05f); modelText.alignment = TextAnchor.MiddleRight;
@@ -234,7 +283,7 @@ namespace FamilyAdventure.Presentation
             var outline = t.gameObject.AddComponent<Outline>(); outline.effectColor = new Color(.1f, .2f, .15f, .9f); outline.effectDistance = new Vector2(3, -3);
             return t;
         }
-        // Touch test against what the child sees: with a live pose, only the 2D character's hands and shoes
+        // Touch test against what the child sees: with a live pose, only the character's (or skeleton's) hands and feet
         // overlapping the target sprite count. `size` is the target's sprite size (as given to Sprite/Place);
         // without a pose it falls back to camera motion within `motionRadius`.
         protected bool Touch(Vector2 uv, float size, float motionRadius, float motionLevel)
@@ -278,7 +327,14 @@ namespace FamilyAdventure.Presentation
             poseLostTime = 0; poseLostWarned = false;
             Avatar?.ResetTracking(); Avatar?.SetExpression(AvatarExpression.Normal, 0);
             Shape?.Reset(); PoseFits = false; ShowGameLayer(false);
-            cue.text = "Berdiri di dalam garis dan rentangkan tangan seperti pesawat!";
+            // Each round (also "Main lagi") gets its own file.
+            Recorder?.Dispose(); Recorder = null;
+            if (AlwaysRecord || ResearchMode.RecordGames)
+            {
+                try { Recorder = LandmarkRecorder.Start(AlwaysRecord ? "rekaman_berskrip" : title, Sensor, Avatar); }
+                catch (Exception e) { Debug.LogWarning("Research recording unavailable: " + e.Message); }
+            }
+            cue.text = "Berdiri di dalam garis dan rentangkan tangan seperti pesawat!"; PlaceCue(true);
             Sensor.Ignore = default;
         }
         protected abstract void Setup();
@@ -301,7 +357,7 @@ namespace FamilyAdventure.Presentation
             // The character is the player on screen after mapping; the camera picture is only for mapping.
             if (Avatar != null && !Avatar.gameObject.activeSelf) Avatar.gameObject.SetActive(true);
 
-            modelText.text = poseMode ? PoseTracker.Label(Sensor.Model.Value) + (pose ? $"  {Sensor.Pose.milliseconds:0} ms" : "  mencari...") : (Sensor.HasCamera ? "Gerak kamera" : "Tanpa kamera");
+            modelText.text = (Recorder != null ? "\u25cf REK " + ResearchMode.ParticipantCode + "   " : "") + (poseMode ? PoseTracker.Label(Sensor.Model.Value) + (pose ? $"  {Sensor.Pose.milliseconds:0} ms" : "  mencari...") : (Sensor.HasCamera ? "Gerak kamera" : "Tanpa kamera"));
             if (State == Phase.Calibrate || pose) { poseLostTime = 0; poseLostWarned = false; }
             else if (State == Phase.Play && poseMode)
             {
@@ -353,8 +409,9 @@ namespace FamilyAdventure.Presentation
                 if (Calibration >= CalibrationTime)
                 {
                     Avatar?.EndStillCalibration();
+                    Recorder?.Note("still_calibration_done " + ((Avatar as PoseAvatar3D)?.CalibrationSummary ?? ""));
                     Calibrated();
-                    guide.gameObject.SetActive(false); countdown.gameObject.SetActive(true); cue.text = Instruction;
+                    guide.gameObject.SetActive(false); countdown.gameObject.SetActive(true); cue.text = Instruction; PlaceCue(false);
                     Sensor.Ignore = HandsAndFeetOnly ? BodyZone : default;
                     State = Phase.Ready; clock = 3.5f;
                 }
@@ -363,20 +420,25 @@ namespace FamilyAdventure.Presentation
             if (State == Phase.Ready)
             {
                 clock -= dt; countdown.text = clock > 1 ? ((int)clock).ToString() : "Mulai!";
-                if (clock <= 0) { countdown.gameObject.SetActive(false); State = Phase.Play; clock = PlayTime; Sensor.Clear(); }
+                if (clock <= 0) { countdown.gameObject.SetActive(false); State = Phase.Play; clock = RoundTime; Sensor.Clear(); Recorder?.Note("play_start"); }
                 return;
             }
             if (State != Phase.Play) return;
-            clock -= dt; timerFill.rectTransform.anchorMax = new Vector2(Mathf.Clamp01(clock / PlayTime), 1);
+            clock -= dt; timerFill.rectTransform.anchorMax = new Vector2(Mathf.Clamp01(clock / RoundTime), 1);
             Tick(dt);
             scoreText.text = Score.ToString();
             if (clock <= 0) Finish();
         }
+        // After every Update (the sensor runs first, then the game applies the pose to the character): one CSV row per
+        // new pose run, so the live filter columns belong to the same sample.
+        void LateUpdate() { Recorder?.Capture(Segment, Avatar); }
+        void OnDestroy() { Recorder?.Dispose(); Recorder = null; }
         // Tests can shorten a round.
         public void EndNow() { if (State == Phase.Play) clock = 0; }
         void Finish()
         {
             State = Phase.Done; cue.text = "";
+            Recorder?.Note("finish score=" + Score);
             Avatar?.SetExpression(AvatarExpression.Happy, 5f);
             foreach (Transform child in area) child.gameObject.SetActive(false);
             doneBox = UiKit.Panel("Result", root, UiKit.Paper); UiKit.Anchor(doneBox, .3f, .22f, .7f, .72f);

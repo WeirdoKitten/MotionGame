@@ -215,7 +215,7 @@ namespace FamilyAdventure.PlayTests
             Assert.That(value, Is.GreaterThan(530), "A fast 100 px move is followed within 5 frames");
         }
 
-        [UnityTest] public IEnumerator PoseAvatar2D_TracksFullBodyAndClampsOutliers()
+        [UnityTest] public IEnumerator PoseSkeleton_TracksFullBodyAndClampsOutliers()
         {
             var canvasGo = new GameObject("AvatarCanvas", typeof(RectTransform), typeof(Canvas), typeof(UnityEngine.UI.CanvasScaler));
             var canvas = canvasGo.GetComponent<Canvas>();
@@ -223,7 +223,7 @@ namespace FamilyAdventure.PlayTests
             var scaler = canvasGo.GetComponent<UnityEngine.UI.CanvasScaler>();
             scaler.uiScaleMode = UnityEngine.UI.CanvasScaler.ScaleMode.ScaleWithScreenSize;
             scaler.referenceResolution = new Vector2(1440, 900);
-            var avatar = PoseAvatar2D.Create(canvasGo.transform);
+            var avatar = PoseSkeleton.Create(canvasGo.transform);
 
             var pose = new PoseResult { found = true };
             void SetStanding()
@@ -255,7 +255,7 @@ namespace FamilyAdventure.PlayTests
             var avatarSize = ((RectTransform)avatar.transform).rect.size;
             Vector2 Uv(Vector2 canvasPos) => new Vector2(canvasPos.x / avatarSize.x, canvasPos.y / avatarSize.y);
             Assert.That(avatar.Touches(Uv(avatar.LeftHandPosition), 10f), Is.True, "Touch on the drawn hand");
-            Assert.That(avatar.Touches(new Vector2(.95f, .95f), 10f), Is.False, "No touch far from the character");
+            Assert.That(avatar.Touches(new Vector2(.95f, .95f), 10f), Is.False, "No touch far from the skeleton");
             // Head sits on the body: no floating gap between the head and the torso.
             Assert.That(Vector2.Distance(avatar.HeadPosition, avatar.TorsoPosition), Is.LessThan(avatarSize.y * .35f));
 
@@ -450,7 +450,7 @@ namespace FamilyAdventure.PlayTests
                 Assert.That(star.HudVisible, Is.True, "Timer and score shown in play");
                 Assert.That(star.PlayAreaVisible, Is.True, "Game pieces shown in play");
 
-                // Pose lost during play: the camera stays hidden and the 2D character keeps playing.
+                // Pose lost during play: the camera stays hidden and the character keeps playing.
                 for (float t = 0; t < 2.5f; t += Time.unscaledDeltaTime) yield return null;
                 Assert.That(star.CameraAlpha, Is.LessThan(.05f), "Camera stays hidden when pose is lost");
                 Assert.That(star.Avatar.gameObject.activeInHierarchy, Is.True, "Avatar stays visible when pose is lost");

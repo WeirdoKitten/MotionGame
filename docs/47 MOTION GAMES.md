@@ -35,6 +35,9 @@ Spesifikasi sumber: `docs/motion/` (GDD Star Catch, Follow the Line, Avoid the R
 - Air terjun latar utama: dipendekkan agar berhenti di buih (tidak mengenai jembatan) dan condong ~10° ke kiri
   mengikuti gambar (`WaterFlow.Fall.slant`).
 - Tes: `MotionGamesPlayTests` (ketuk rumah, menu, ketiga game dengan gerak disuntikkan).
+- Tampilan pemain setelah mapping (tombol di menu): **Karakter 3D** (`PoseAvatar3D`, filter Kalman S² atau One Euro) atau
+  **Skeleton** (`PoseSkeleton`): garis dan titik sendi tepat di posisi yang dilaporkan model (One Euro 2D, sendi yang
+  melompat terlalu jauh dari induknya ditarik ke panjang tulang wajar). Karakter 2D kartun sudah dihapus.
 
 ## Kalibrasi dan tangan/kaki (update)
 
@@ -118,7 +121,7 @@ Spesifikasi: `docs/motion/FamilyAdventure_MotionGame04_JumpAndDuck_GDD_Mechanics
 - Kamera tampil penuh tanpa transparansi dan tanpa ditarik (gambar memenuhi layar, kelebihannya dipotong;
   `MotionGame.CameraToScreen`). Background, karakter, timer, skor dan elemen game baru muncul setelah mapping.
 - Siluet digambar dengan rasionya sendiri (proporsi anak: kepala besar, kaki pendek) dan diskalakan agar muat
-  di layar mana pun, puncak kepala di 80% tinggi layar supaya tidak tertutup teks petunjuk. Bar progres bawah
+  di layar mana pun, tingginya 86% layar (3%–89%); teks petunjuk pindah ke paling atas selama mapping (bar waktu belum tampil) dan kembali ke bawah bar waktu saat main. Bar progres bawah
   baru muncul saat hitungan diam berjalan.
 - Panduan = siluet anak pose T (`CalibrationGuide.cs`), hanya garis tepi putih dengan bayangan gelap, area di
   luar siluet digelapkan 45%. Kepala, badan, kedua tangan dan kedua kaki berubah hijau saat sendi pose yang
@@ -126,3 +129,40 @@ Spesifikasi: `docs/motion/FamilyAdventure_MotionGame04_JumpAndDuck_GDD_Mechanics
   template) → kaki belum kelihatan → geser ke dalam garis → "Rentangkan tangan seperti pesawat!".
 - Dengan pose aktif, hitungan diam 5 detik hanya berjalan saat semua bagian cocok. Tanpa model pose (gerak
   kamera) aturan lama tetap berlaku.
+
+## Mode Peneliti dan rekaman data (eksperimen TA)
+
+Untuk data E1–E3. Anak tidak melihatnya: ketuk judul **Misi Gerak** 5 kali dalam 3 detik untuk membuka panel.
+
+- **Peserta P01–P99**: tombol − / +, tersimpan di perangkat.
+- **Rekam saat main game**: tiap ronde game biasa juga direkam. Selalu mati lagi setiap aplikasi dibuka.
+- **Mulai sesi rekaman** (`RecordingSession`, ± 2 menit): mapping pose T yang sama dengan game (bagian diamnya = kalibrasi K1 dan data E1), lalu skrip gerakan. Setiap langkah diawali segmen `transisi` 2,5 detik supaya waktu reaksi anak tidak masuk data berlabel.
+
+| Segmen | Detik | Gunanya |
+|---|---|---|
+| `diam_tangan_bawah` | 10 | E1 (diam, pose lain dari mapping) |
+| `diam_pesawat` | 10 | E1 |
+| `angkat_pelan` | 15 | E2/E3 gerak lambat |
+| `ayun_cepat` | 10 | E2/E3 gerak cepat |
+| `dorong_depan` | 10 | gerak searah Z (arah noise terbesar) |
+| `putar_badan` | 10 | badan dan kepala, Z |
+| `tepuk_atas` | 15 | 3 bintang muncul acak, dicatat sebagai `stimulus` (onset untuk lag) |
+| `jongkok_berdiri` | 10 | kaki |
+| `diam_akhir` | 10 | E1 ulang, cek drift |
+
+Segmen lain di file: `mapping`, `mapping_diam`, `hitung_mundur`, `main` (game biasa), `selesai`.
+
+**File**: `Application.persistentDataPath/Research/<peserta>_<sesi>_<tanggal-jam>.csv`. Di Android: `Android/data/<package>/files/Research` (salin lewat USB atau `adb pull`). Hanya angka, tanpa gambar kamera.
+
+**Isi**: satu baris per inferensi model (ditemukan atau tidak), ditulis setelah pose dipakai karakter, jadi kolom filter live milik sampel yang sama.
+- `frame, t, segment, found, has_world, infer_ms, filter_ms` (`t` detik sejak mulai; `filter_ms` = waktu K2+K3 untuk 12 tulang di perangkat).
+- 15 sendi × `_u,_v,_z,_wx,_wy,_wz,_vis,_pres,_seen` (world landmarks dalam meter, berpusat di pinggul, dicerminkan; `vis/pres` skor mentah model).
+- 8 titik tambahan BlazePose (jari, tumit, ujung kaki) × `_u,_v,_wx,_wy,_wz,_vis,_pres,_seen`.
+- 12 tulang × `b_<tulang>_dx,_dy,_dz,_nis,_live`: arah hasil filter live dan NIS (catatan: in-game memakai Q adaptif, jadi E2 dihitung ulang lewat replay dengan Q tetap).
+- Baris `#` berisi metadata (perangkat, model, filter) dan event (`still_calibration_done` dengan σ per tulang, `step_start/step_end`, `stimulus`, `skipped_runs`, `end`).
+
+```python
+import pandas as pd
+df = pd.read_csv("P01_rekaman-berskrip_20261221-100000.csv", comment="#")
+diam = df[df.segment.isin(["mapping_diam", "diam_tangan_bawah", "diam_pesawat", "diam_akhir"]) & (df.found == 1)]
+```

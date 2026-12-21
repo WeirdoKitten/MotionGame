@@ -44,6 +44,9 @@ namespace FamilyAdventure.Presentation
         public readonly Vector2[] joints = new Vector2[JointCount];
         public readonly float[] jointZ = new float[JointCount];
         public readonly bool[] jointSeen = new bool[JointCount];
+        // Raw model scores per joint, as the network gives them (recorded for research; jointSeen is the decision).
+        // BlazePose: visibility and presence outputs; MoveNet: keypoint score in visibility, presence 1.
+        public readonly float[] visibility = new float[JointCount], presence = new float[JointCount];
         // BlazePose world landmarks for the same 15 joints: metres, centred between the hips, mirrored like the
         // screen points (x right, y up, z negative = closer to the camera). hasWorld is false for MoveNet.
         public readonly Vector3[] world = new Vector3[JointCount];
@@ -53,6 +56,7 @@ namespace FamilyAdventure.Presentation
         public readonly Vector2[] extras = new Vector2[ExtraCount];
         public readonly Vector3[] extraWorld = new Vector3[ExtraCount];
         public readonly bool[] extraSeen = new bool[ExtraCount];
+        public readonly float[] extraVisibility = new float[ExtraCount], extraPresence = new float[ExtraCount];
         public Vector2 hips;
         public bool found;
         public float milliseconds;
@@ -61,8 +65,8 @@ namespace FamilyAdventure.Presentation
             found = false;
             for (int i = 0; i < 4; i++) seen[i] = false;
             for (int i = 0; i < 6; i++) legSeen[i] = false;
-            for (int i = 0; i < JointCount; i++) { jointSeen[i] = false; jointZ[i] = 0f; }
-            for (int i = 0; i < ExtraCount; i++) extraSeen[i] = false;
+            for (int i = 0; i < JointCount; i++) { jointSeen[i] = false; jointZ[i] = 0f; visibility[i] = presence[i] = 0f; }
+            for (int i = 0; i < ExtraCount; i++) { extraSeen[i] = false; extraVisibility[i] = extraPresence[i] = 0f; }
             hasWorld = false;
         }
     }
@@ -201,12 +205,14 @@ namespace FamilyAdventure.Presentation
                     result.joints[i] = Point(k);
                     result.jointZ[i] = points[5 * k + 2] / LandmarkSize;
                     result.jointSeen[i] = Visible(k);
+                    result.visibility[i] = points[5 * k + 3]; result.presence[i] = points[5 * k + 4];
                     if (result.hasWorld) result.world[i] = World(k);
                 }
                 for (int i = 0; i < PoseResult.ExtraCount; i++)
                 {
                     int k = Extras[i];
                     result.extras[i] = Point(k); result.extraSeen[i] = Visible(k);
+                    result.extraVisibility[i] = points[5 * k + 3]; result.extraPresence[i] = points[5 * k + 4];
                     if (result.hasWorld) result.extraWorld[i] = World(k);
                 }
                 result.hips = (Point(LeftHip) + Point(RightHip)) * .5f; result.found = true;
@@ -251,7 +257,11 @@ namespace FamilyAdventure.Presentation
             int[] limbs = { LeftWrist, RightWrist, LeftAnkle, RightAnkle };
             for (int i = 0; i < 4; i++) { result.limbs[i] = Point(limbs[i]); result.seen[i] = Visible(limbs[i]); }
             for (int i = 0; i < 6; i++) { result.legs[i] = Point(LeftHip + i); result.legSeen[i] = Visible(LeftHip + i); }
-            for (int i = 0; i < PoseResult.JointCount; i++) { result.joints[i] = Point(Skeleton[i]); result.jointZ[i] = 0f; result.jointSeen[i] = Visible(Skeleton[i]); }
+            for (int i = 0; i < PoseResult.JointCount; i++)
+            {
+                result.joints[i] = Point(Skeleton[i]); result.jointZ[i] = 0f; result.jointSeen[i] = Visible(Skeleton[i]);
+                result.visibility[i] = output[Skeleton[i] * 3 + 2]; result.presence[i] = 1f;
+            }
             result.found = Visible(LeftHip) || Visible(RightHip) || result.seen[0] || result.seen[1]
                 || result.jointSeen[(int)PoseJoint.LeftShoulder] || result.jointSeen[(int)PoseJoint.RightShoulder];
             result.hips = (Point(LeftHip) + Point(RightHip)) * .5f;

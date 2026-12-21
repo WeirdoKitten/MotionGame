@@ -138,6 +138,12 @@ namespace FamilyAdventure.Presentation
         public Quaternion TorsoRotation => smoothTorsoRot;
         public Quaternion HeadRotation => smoothHeadRot;
         public bool BoneLive(int bone) => bonesActive && boneSeen[bone] && boneUnseenAge[bone] <= HoldTime;
+        // Time spent in the bone filter (K2 + K3, all 12 bones) for the latest pose sample, in milliseconds.
+        public double FilterMilliseconds { get; private set; }
+        // Bone filter is running on world landmarks for the latest sample (Kalman S² mode with BlazePose).
+        public bool BonesActive => bonesActive;
+        // Result of the last still calibration (sigma x/y/z in mm, eigen ratio, samples per bone), for logs and CSV.
+        public string CalibrationSummary { get; private set; } = "";
 
         Vector2 headCanvasPos, torsoCanvasPos, leftHandCanvasPos, rightHandCanvasPos, leftShoeCanvasPos, rightShoeCanvasPos;
 
@@ -574,7 +580,9 @@ namespace FamilyAdventure.Presentation
             {
                 lastPoseTime = poseTimestamp;
                 ReadWorld(pose, dt);
+                long started = System.Diagnostics.Stopwatch.GetTimestamp();
                 UpdateBones(pose, poseTimestamp, dt);
+                FilterMilliseconds = (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
                 for (int i = 0; i < PoseResult.JointCount; i++)
                 {
                     if (pose.jointSeen[i] && IsFinite(pose.joints[i]))
@@ -893,6 +901,7 @@ namespace FamilyAdventure.Presentation
                     BoneName[b], System.Math.Sqrt(n.SigmaDelta[0, 0]) * 1000, System.Math.Sqrt(n.SigmaDelta[1, 1]) * 1000,
                     System.Math.Sqrt(n.SigmaDelta[2, 2]) * 1000, n.EigenRatio(), n.Samples);
             }
+            CalibrationSummary = sb.ToString().Substring(sb.ToString().IndexOf(':') + 1).Trim();
             Debug.Log(sb.ToString());
         }
 
@@ -1020,7 +1029,7 @@ namespace FamilyAdventure.Presentation
             rightBrow.localPosition = new Vector3(.21f, browY, -.44f);
         }
 
-        // Child proportions in units of the tracked torso (matching PoseAvatar2D: big head, chubby limbs, snug joints).
+        // Child proportions in units of the tracked torso (big head, chubby limbs, snug joints).
         const float TorsoLen = 1f, ShoulderHalf = .32f, HipHalf = .19f;
         const float UpperArmLen = .48f, ForearmLen = .42f, ThighLen = .58f, ShinLen = .54f;
         const float ArmRadius = .12f, LegRadius = .14f, HeadSize = 1.0f, HandSize = .30f, ShoeW = .44f;

@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace FamilyAdventure.Presentation
 {
-    // Procedural storybook-style 2D sprites for PoseAvatar2D, matching the rounded outlines and warm palette
+    // Procedural storybook-style 2D sprites (originally for the 2D character; the 3D rig still uses the shadow), matching the rounded outlines and warm palette
     // of the Family Adventure motion games. Any part can also be overridden by placing a PNG in
     // Resources/Motion/Avatar/<name>.png.
     internal static class AvatarArt
