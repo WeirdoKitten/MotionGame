@@ -5,7 +5,28 @@ using Unity.InferenceEngine;
 using UnityEngine;
 namespace FamilyAdventure.Presentation
 {
-    public enum PoseModelKind { BlazePose, MoveNet }
+    // BlazePose = BlazePose Lite (fast); BlazePoseFull = same pipeline with the larger, more accurate landmarker.
+    // New values go at the end so stored values keep their meaning.
+    public enum PoseModelKind { BlazePose, MoveNet, BlazePoseFull }
+
+    public enum PoseJoint
+    {
+        Nose = 0,
+        LeftEar = 1,
+        RightEar = 2,
+        LeftShoulder = 3,
+        RightShoulder = 4,
+        LeftElbow = 5,
+        RightElbow = 6,
+        LeftWrist = 7,
+        RightWrist = 8,
+        LeftHip = 9,
+        RightHip = 10,
+        LeftKnee = 11,
+        RightKnee = 12,
+        LeftAnkle = 13,
+        RightAnkle = 14
+    }
 
     // Hands and feet found by a pose model, in mirrored normalized screen space (u right, v up), like the
     // motion grid. Left/right are the child's own sides.
@@ -18,10 +39,32 @@ namespace FamilyAdventure.Presentation
         public const int LeftHip = 0, RightHip = 1, LeftKnee = 2, RightKnee = 3, LeftAnkle = 4, RightAnkle = 5;
         public readonly Vector2[] legs = new Vector2[6];
         public readonly bool[] legSeen = new bool[6];
+        // Full-body 15-joint skeleton matching PoseJoint order (jointZ is relative depth, negative = closer).
+        public const int JointCount = 15;
+        public readonly Vector2[] joints = new Vector2[JointCount];
+        public readonly float[] jointZ = new float[JointCount];
+        public readonly bool[] jointSeen = new bool[JointCount];
+        // BlazePose world landmarks for the same 15 joints: metres, centred between the hips, mirrored like the
+        // screen points (x right, y up, z negative = closer to the camera). hasWorld is false for MoveNet.
+        public readonly Vector3[] world = new Vector3[JointCount];
+        public bool hasWorld;
+        // Extra BlazePose points for hand and foot orientation (screen point, world point, visibility).
+        public const int LeftIndexTip = 0, RightIndexTip = 1, LeftPinky = 2, RightPinky = 3, LeftHeel = 4, RightHeel = 5, LeftToe = 6, RightToe = 7, ExtraCount = 8;
+        public readonly Vector2[] extras = new Vector2[ExtraCount];
+        public readonly Vector3[] extraWorld = new Vector3[ExtraCount];
+        public readonly bool[] extraSeen = new bool[ExtraCount];
         public Vector2 hips;
         public bool found;
         public float milliseconds;
-        public void Clear() { found = false; for (int i = 0; i < 4; i++) seen[i] = false; for (int i = 0; i < 6; i++) legSeen[i] = false; }
+        public void Clear()
+        {
+            found = false;
+            for (int i = 0; i < 4; i++) seen[i] = false;
+            for (int i = 0; i < 6; i++) legSeen[i] = false;
+            for (int i = 0; i < JointCount; i++) { jointSeen[i] = false; jointZ[i] = 0f; }
+            for (int i = 0; i < ExtraCount; i++) extraSeen[i] = false;
+            hasWorld = false;
+        }
     }
 
     // Runs a pose model (Unity Inference Engine) on a camera frame. Frames are prepared on the CPU (the
@@ -33,7 +76,8 @@ namespace FamilyAdventure.Presentation
     {
         const string Folder = "Motion/Pose/";
         public abstract PoseModelKind Kind { get; }
-        public static PoseTracker Create(PoseModelKind kind) => kind == PoseModelKind.MoveNet ? new MoveNetTracker() : new BlazePoseTracker();
+        public static PoseTracker Create(PoseModelKind kind) => kind == PoseModelKind.MoveNet ? new MoveNetTracker() : new BlazePoseTracker(kind == PoseModelKind.BlazePoseFull);
+        public static string Label(PoseModelKind kind) => kind == PoseModelKind.BlazePoseFull ? "BlazePose Full" : kind == PoseModelKind.BlazePose ? "BlazePose Lite" : "MoveNet";
         public abstract void Run(Color32[] pixels, int width, int height, PoseResult result);
         public abstract void Dispose();
         protected static Model Load(string name)
@@ -83,16 +127,23 @@ namespace FamilyAdventure.Presentation
         // Landmark indices (MediaPipe pose): index fingers, foot tips, hips, knees and ankles.
         const int LeftIndex = 19, RightIndex = 20, LeftFootTip = 31, RightFootTip = 32, LeftHip = 23, RightHip = 24;
         static readonly int[] Legs = { 23, 24, 25, 26, 27, 28 };
+        static readonly int[] Skeleton = { 0, 7, 8, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28 };
+        // Matches PoseResult extras: index tips, pinkies, heels, foot tips.
+        static readonly int[] Extras = { 19, 20, 17, 18, 29, 30, 31, 32 };
         readonly Worker detector, landmarker;
         readonly float[,] anchors = new float[Anchors, 2];
         readonly float[] detectorInput = new float[DetectorSize * DetectorSize * 3], landmarkInput = new float[LandmarkSize * LandmarkSize * 3];
-        readonly string landmarkOutput;
-        public override PoseModelKind Kind => PoseModelKind.BlazePose;
-        public BlazePoseTracker()
+        readonly string landmarkOutput, worldOutput;
+        readonly bool full;
+        public override PoseModelKind Kind => full ? PoseModelKind.BlazePoseFull : PoseModelKind.BlazePose;
+        public BlazePoseTracker(bool full = false)
         {
+            this.full = full;
             detector = new Worker(Load("pose_detection"), BackendType.CPU);
-            var landmarks = Load("pose_landmarks_lite");
+            var landmarks = Load(full ? "pose_landmarks_full" : "pose_landmarks_lite");
             landmarkOutput = landmarks.outputs.Exists(o => o.name == "Identity") ? "Identity" : landmarks.outputs[0].name;
+            // Identity_4: 39 world landmarks x (x, y, z) in metres, in the rotated crop's frame.
+            worldOutput = landmarks.outputs.Exists(o => o.name == "Identity_4") ? "Identity_4" : null;
             landmarker = new Worker(landmarks, BackendType.CPU);
             var lines = Text("anchors").text.Split('\n');
             for (int i = 0; i < Anchors; i++)
@@ -130,11 +181,34 @@ namespace FamilyAdventure.Presentation
                 using (var input = new Tensor<float>(new TensorShape(1, LandmarkSize, LandmarkSize, 3), landmarkInput))
                     landmarker.Schedule(input);
                 using var points = (landmarker.PeekOutput(landmarkOutput) as Tensor<float>).ReadbackAndClone();
+                using var worldPoints = worldOutput != null ? (landmarker.PeekOutput(worldOutput) as Tensor<float>).ReadbackAndClone() : null;
+                // World points come in the crop's frame (x right, y down); undo the crop rotation, then mirror
+                // like the screen points and turn y up.
+                Vector3 World(int k)
+                {
+                    float wx = worldPoints[3 * k], wy = worldPoints[3 * k + 1], wz = worldPoints[3 * k + 2];
+                    return new Vector3(-(wx * cos - wy * sin), -wx * sin - wy * cos, wz);
+                }
+                result.hasWorld = worldPoints != null && worldPoints.shape.length >= 3 * 33;
                 Vector2 Point(int k) => Screen(m2.Map(points[5 * k], points[5 * k + 1]), width, height);
                 bool Visible(int k) => points[5 * k + 3] > .5f && points[5 * k + 4] > .5f;
                 int[] limbs = { LeftIndex, RightIndex, LeftFootTip, RightFootTip };
                 for (int i = 0; i < 4; i++) { result.limbs[i] = Point(limbs[i]); result.seen[i] = Visible(limbs[i]); }
                 for (int i = 0; i < 6; i++) { result.legs[i] = Point(Legs[i]); result.legSeen[i] = Visible(Legs[i]); }
+                for (int i = 0; i < PoseResult.JointCount; i++)
+                {
+                    int k = Skeleton[i];
+                    result.joints[i] = Point(k);
+                    result.jointZ[i] = points[5 * k + 2] / LandmarkSize;
+                    result.jointSeen[i] = Visible(k);
+                    if (result.hasWorld) result.world[i] = World(k);
+                }
+                for (int i = 0; i < PoseResult.ExtraCount; i++)
+                {
+                    int k = Extras[i];
+                    result.extras[i] = Point(k); result.extraSeen[i] = Visible(k);
+                    if (result.hasWorld) result.extraWorld[i] = World(k);
+                }
                 result.hips = (Point(LeftHip) + Point(RightHip)) * .5f; result.found = true;
             }
             result.milliseconds = (float)clock.Elapsed.TotalMilliseconds;
@@ -147,6 +221,7 @@ namespace FamilyAdventure.Presentation
         const int Size = 192;
         // Keypoint indices (COCO order): wrists, ankles, hips; legs = hips, knees, ankles (11..16).
         const int LeftWrist = 9, RightWrist = 10, LeftAnkle = 15, RightAnkle = 16, LeftHip = 11, RightHip = 12;
+        static readonly int[] Skeleton = { 0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 };
         readonly Worker worker;
         readonly bool integer;
         readonly float[] input = new float[Size * Size * 3];
@@ -176,7 +251,9 @@ namespace FamilyAdventure.Presentation
             int[] limbs = { LeftWrist, RightWrist, LeftAnkle, RightAnkle };
             for (int i = 0; i < 4; i++) { result.limbs[i] = Point(limbs[i]); result.seen[i] = Visible(limbs[i]); }
             for (int i = 0; i < 6; i++) { result.legs[i] = Point(LeftHip + i); result.legSeen[i] = Visible(LeftHip + i); }
-            result.found = Visible(LeftHip) || Visible(RightHip) || result.seen[0] || result.seen[1];
+            for (int i = 0; i < PoseResult.JointCount; i++) { result.joints[i] = Point(Skeleton[i]); result.jointZ[i] = 0f; result.jointSeen[i] = Visible(Skeleton[i]); }
+            result.found = Visible(LeftHip) || Visible(RightHip) || result.seen[0] || result.seen[1]
+                || result.jointSeen[(int)PoseJoint.LeftShoulder] || result.jointSeen[(int)PoseJoint.RightShoulder];
             result.hips = (Point(LeftHip) + Point(RightHip)) * .5f;
             result.milliseconds = (float)clock.Elapsed.TotalMilliseconds;
         }

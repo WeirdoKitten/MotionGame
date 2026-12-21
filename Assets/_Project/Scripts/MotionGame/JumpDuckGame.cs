@@ -121,6 +121,7 @@ namespace FamilyAdventure.Presentation
             floorPad = Pad("Floor pad", .3f, .02f, .7f, .27f);
             skyPad = Pad("Sky pad", .3f, .63f, .7f, .88f);
             marker = Sprite("Player", "star", new Vector2(.5f, .45f), .07f); marker.color = new Color(.85f, 1, .9f, .9f);
+            marker.gameObject.SetActive(false);
         }
         Image Pad(string name, float x0, float y0, float x1, float y1)
         {
@@ -237,15 +238,26 @@ namespace FamilyAdventure.Presentation
             Body.Step(Body.Baseline + rise * Body.Length, knee, Body.Floor + lift * Body.Length, now);
         }
 
+        protected override void UpdateAvatar(float dt)
+        {
+            if (Sensor.PoseActive && jumpTime <= 0 && duckTime <= 0) Avatar.ApplyPose(Sensor.Pose, Sensor.PoseSeenAt, dt);
+            else Avatar.ApplySynthetic(.5f, Mathf.Clamp(Body.Rise, -.45f, .5f), Body.Down, dt);
+        }
+
         void Indicators()
         {
             float blink = .5f + .5f * Mathf.Sin(Time.unscaledTime * 10);
             bool low = obstacles.Exists(o => !o.high && o.age > Travel * .4f), high = obstacles.Exists(o => o.high && o.age > Travel * .4f);
             floorPad.color = low ? new Color(1, .25f, .2f, .18f + .17f * blink) : new Color(.4f, 1, .5f, .08f);
             skyPad.color = high ? new Color(1, .85f, .2f, .18f + .17f * blink) : new Color(.6f, .8f, 1, .05f);
-            // The star on the body follows the hip: up when jumping, down when ducking.
-            Place(marker.rectTransform, new Vector2(.5f, .45f + Mathf.Clamp(Body.Rise, -.5f, .5f) * .4f), .07f);
-            marker.color = Body.Up ? new Color(1, .9f, .35f) : Body.Down ? new Color(.5f, 1, .6f) : new Color(.85f, 1, .9f, .9f);
+            bool showStar = Avatar == null || !Avatar.gameObject.activeSelf;
+            if (marker.gameObject.activeSelf != showStar) marker.gameObject.SetActive(showStar);
+            if (showStar)
+            {
+                // The star on the body follows the hip: up when jumping, down when ducking.
+                Place(marker.rectTransform, new Vector2(.5f, .45f + Mathf.Clamp(Body.Rise, -.5f, .5f) * .4f), .07f);
+                marker.color = Body.Up ? new Color(1, .9f, .35f) : Body.Down ? new Color(.5f, 1, .6f) : new Color(.85f, 1, .9f, .9f);
+            }
         }
 
         void Spawn()
@@ -292,10 +304,12 @@ namespace FamilyAdventure.Presentation
             {
                 Score++; Cleared++;
                 Burst(point, o.high ? new Color(.6f, 1, .6f) : new Color(1, .9f, .4f)); Cue(o.high ? "Keren!" : "Hebat!", .8f);
+                Avatar?.SetExpression(AvatarExpression.Happy, .9f);
                 return true;
             }
             if (o.age < Travel + Late) return false;
             Misses++; Cue(o.high ? "Awas kepalanya!" : "Lompat lebih tinggi!", .9f);
+            Avatar?.SetExpression(AvatarExpression.Oops, .8f);
             return true;
         }
         static void Remove(Obstacle o)

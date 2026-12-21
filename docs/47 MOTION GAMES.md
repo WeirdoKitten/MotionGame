@@ -48,7 +48,26 @@ Spesifikasi sumber: `docs/motion/` (GDD Star Catch, Follow the Line, Avoid the R
 - Package `com.unity.ai.inference` 2.6.1 (nama baru Unity Sentis). Model di `Resources/Motion/Pose/`:
   - BlazePose (Google MediaPipe, dari `unity/inference-engine-blaze-pose`, Apache-2.0): `pose_detection.onnx`
     (15,1 MB) + `pose_landmarks_lite.onnx` (5,5 MB) + `anchors.csv`. 33 titik; dipakai ujung jari telunjuk dan
-    ujung kaki.
+    ujung kaki. Opsi **BlazePose Full**: `pose_landmarks_full.onnx` (12,8 MB, `pose_landmarks_detector_full.onnx`
+    dari repo yang sama), lebih akurat tapi lebih lambat. Dipilih di menu: Lite → Full → MoveNet → Gerak kamera.
+  - World landmarks BlazePose (output `Identity_4`, 39×3, meter, berpusat di pinggul) dipakai karakter 3D untuk
+    putaran badan/kepala, arah telapak tangan (pergelangan, telunjuk, kelingking) dan arah sepatu (tumit, ujung
+    kaki). Badan dan kepala tetap diletakkan dari titik layar 2D.
+  - **Filter tulang Kalman S²** (`BoneDirectionFilter.cs`, bawaan karakter 3D, tombol **Filter** di menu untuk
+    kembali ke One Euro). Arah 12 tulang diambil dari world landmarks, lalu difilter per tulang: 8 tulang lengan/kaki
+    dan 4 tulang "virtual" untuk orientasi badan (pinggul→bahu, bahu kiri→kanan) dan kepala (bahu→telinga,
+    telinga kiri→kanan). Dua arah per segmen dijadikan orientasi penuh dengan Gram-Schmidt; sisa kemiringan saat
+    kalibrasi diam (maks. 20°) dianggap pose istirahat dan dikoreksi. Batas kartun: condong 35°, putar badan 70°,
+    kepala 40° dari badan. Posisi akar (pinggul di layar) tetap dari titik 2D + One Euro karena itu translasi.
+    Komponen:
+    K1 `StillCalibrator` mengukur kovarians 3×3 vektor tulang selama 5 detik diam saat mapping (dari selisih
+    antar-frame, supaya goyangan badan tidak terhitung), K2 `BoneNoise.Tangent` meneruskannya ke kovarians 2×2
+    arah tulang (Eᵀ Σ E / L²), K3 `SphereKalman` = Kalman error-state 4D (sudut + kecepatan sudut) di bola
+    dengan gating lunak χ² 9,21 (R diperbesar NIS/9,21, bukan dibuang), Q adaptif dari NIS rata-rata
+    (0,3 saat diam sampai 200× saat bergerak) dan bentuk Joseph. Sebelum kalibrasi dipakai prior σxy 8 mm, σz 20 mm. Hasil kalibrasi
+    dicetak ke Console (`[BoneFilter] ...`, σ per sumbu dan rasio eigen). Tanpa world landmarks (MoveNet) atau
+    di mode One Euro, rig kembali ke jalur layar 2D. Nilai Q dan gate disetel lewat simulasi sintetis, belum
+    dengan rekaman nyata.
   - MoveNet Lightning (Google, dari `Xenova/movenet-singlepose-lightning`, Apache-2.0): `movenet_lightning.onnx`
     (9,4 MB), input int 192x192. 17 titik; dipakai pergelangan tangan dan mata kaki.
 - `PoseTracker`: gambar kamera disiapkan di CPU (affine + bilinear), model dijalankan di backend CPU tiap 0,08 dtk.

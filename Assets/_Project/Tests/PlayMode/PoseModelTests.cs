@@ -8,7 +8,7 @@ using UnityEngine;
 using UnityEngine.TestTools;
 namespace FamilyAdventure.PlayTests
 {
-    // Compares the two pose models on the same photo (a handstand from the BlazePose sample: hands low,
+    // Compares the pose models (BlazePose Lite and Full, MoveNet) on the same photo (a handstand from the BlazePose sample: hands low,
     // feet high) and writes timings and positions to Builds/pose-model-comparison.md.
     public sealed class PoseModelTests
     {
@@ -20,7 +20,7 @@ namespace FamilyAdventure.PlayTests
             var small = new Texture2D(640, 360, TextureFormat.RGBA32, false); RenderTexture.active = frame; small.ReadPixels(new Rect(0, 0, 640, 360), 0, 0); small.Apply(); RenderTexture.active = null;
             var pixels = small.GetPixels32();
             var report = new StringBuilder("# Pose model comparison\n\nPhoto: BlazePose sample (handstand), 640x360, CPU backend. Points are mirrored screen UV.\n\n| Model | first run ms | avg ms (10 runs) | left hand | right hand | left foot | right foot |\n|---|---|---|---|---|---|---|\n");
-            foreach (var kind in new[] { PoseModelKind.BlazePose, PoseModelKind.MoveNet })
+            foreach (var kind in new[] { PoseModelKind.BlazePose, PoseModelKind.BlazePoseFull, PoseModelKind.MoveNet })
             {
                 using var tracker = PoseTracker.Create(kind);
                 var result = new PoseResult();
@@ -38,6 +38,13 @@ namespace FamilyAdventure.PlayTests
                 var feet = new[] { 2, 3 }.Where(i => result.seen[i]).Select(i => result.limbs[i].y).ToArray();
                 Assert.That(hands, Is.Not.Empty, kind + " sees a hand"); Assert.That(feet, Is.Not.Empty, kind + " sees a foot");
                 Assert.That(hands.Average(), Is.LessThan(feet.Average()), kind + " hands below feet");
+                Assert.That(result.jointSeen.Count(s => s), Is.GreaterThanOrEqualTo(8), kind + " populates full-body joints");
+                // World landmarks (metres, y up after undoing the crop rotation): upside down here too.
+                Assert.That(result.hasWorld, Is.True, kind + " reads world landmarks");
+                float wristY = (result.world[(int)PoseJoint.LeftWrist].y + result.world[(int)PoseJoint.RightWrist].y) * .5f;
+                float ankleY = (result.world[(int)PoseJoint.LeftAnkle].y + result.world[(int)PoseJoint.RightAnkle].y) * .5f;
+                Assert.That(wristY, Is.LessThan(ankleY), kind + " world hands below feet");
+                Assert.That(Mathf.Abs(ankleY - wristY), Is.InRange(.3f, 3f), kind + " world landmarks are in metres");
             }
             Directory.CreateDirectory("Builds"); File.WriteAllText("Builds/pose-model-comparison.md", report.ToString());
             Object.Destroy(photo); Object.Destroy(small); frame.Release();

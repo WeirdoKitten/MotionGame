@@ -44,18 +44,38 @@ namespace FamilyAdventure.Presentation
                 var n = UiKit.Label(badge, (i + 1).ToString(), 34, Color.white); UiKit.Anchor(n.rectTransform, 0, 0, 1, 1); n.alignment = TextAnchor.MiddleCenter; n.font = UiKit.Bold;
             }
             MotionUi.Close(root, Close);
+            var avatarBtn = UiKit.Button(root, AvatarModeName(MotionGame.UseAvatar3D), () => { }, false, 60); avatarBtn.name = "AvatarMode";
+            UiKit.Anchor((RectTransform)avatarBtn.transform, .16f, .05f, .40f, .14f);
+            var avatarLabel = avatarBtn.GetComponentInChildren<Text>();
+            avatarBtn.onClick.AddListener(() =>
+            {
+                MotionGame.UseAvatar3D = !MotionGame.UseAvatar3D;
+                avatarLabel.text = AvatarModeName(MotionGame.UseAvatar3D);
+            });
             var model = UiKit.Button(root, ModelName(MotionSensor.PreferredModel), () => { }, false, 60, "hand"); model.name = "Model";
-            UiKit.Anchor((RectTransform)model.transform, .35f, .05f, .65f, .14f);
+            UiKit.Anchor((RectTransform)model.transform, .42f, .05f, .68f, .14f);
+            var filterBtn = UiKit.Button(root, FilterName(PoseAvatar3D.Filter), () => { }, false, 60); filterBtn.name = "FilterMode";
+            UiKit.Anchor((RectTransform)filterBtn.transform, .70f, .05f, .95f, .14f);
+            var filterLabel = filterBtn.GetComponentInChildren<Text>();
+            filterBtn.onClick.AddListener(() =>
+            {
+                PoseAvatar3D.Filter = PoseAvatar3D.Filter == BoneFilterMode.KalmanS2 ? BoneFilterMode.OneEuro : BoneFilterMode.KalmanS2;
+                filterLabel.text = FilterName(PoseAvatar3D.Filter);
+            });
             var label = model.GetComponentInChildren<Text>();
             model.onClick.AddListener(() =>
             {
-                // BlazePose -> MoveNet -> camera motion only -> BlazePose (for comparing).
-                MotionSensor.PreferredModel = MotionSensor.PreferredModel == PoseModelKind.BlazePose ? PoseModelKind.MoveNet
-                    : MotionSensor.PreferredModel == PoseModelKind.MoveNet ? (PoseModelKind?)null : PoseModelKind.BlazePose;
+                // BlazePose Lite -> BlazePose Full -> MoveNet -> camera motion only -> BlazePose Lite (for comparing).
+                var current = MotionSensor.PreferredModel;
+                MotionSensor.PreferredModel = current == PoseModelKind.BlazePose ? PoseModelKind.BlazePoseFull
+                    : current == PoseModelKind.BlazePoseFull ? PoseModelKind.MoveNet
+                    : current == PoseModelKind.MoveNet ? (PoseModelKind?)null : PoseModelKind.BlazePose;
                 label.text = ModelName(MotionSensor.PreferredModel);
             });
         }
-        public static string ModelName(PoseModelKind? kind) => kind.HasValue ? "Deteksi: " + kind.Value : "Deteksi: Gerak kamera";
+        public static string FilterName(BoneFilterMode mode) => mode == BoneFilterMode.KalmanS2 ? "Filter: Kalman S\u00b2" : "Filter: One Euro";
+        public static string AvatarModeName(bool is3D) => is3D ? "Karakter: 3D" : "Karakter: 2D";
+        public static string ModelName(PoseModelKind? kind) => kind.HasValue ? "Deteksi: " + PoseTracker.Label(kind.Value) : "Deteksi: Gerak kamera";
         public void Play(int index)
         {
             root.gameObject.SetActive(false);
@@ -104,10 +124,11 @@ namespace FamilyAdventure.Presentation
         }
     }
 
-    // Shared frame: background, mirrored camera preview, countdown, timer, star count and results.
+    // Shared frame: background, calibration-only camera preview, 2D pose avatar, countdown, timer, star count and results.
     public abstract class MotionGame : MonoBehaviour
     {
         public const float PlayTime = 60, CameraOpacity = .55f, CalibrationTime = 5, StillLimit = 6;
+        public const float PoseLostRevealDelay = 1.2f;
         // Where the child stands (normalized): body and head inside this box; arms reach out, feet below it.
         public static readonly Rect BodyZone = new Rect(.41f, .28f, .18f, .62f);
         // Games that count only hands and feet ignore motion in the body zone.
@@ -118,6 +139,9 @@ namespace FamilyAdventure.Presentation
         public const float PresenceMotion = 4;
         RectTransform guide; Image guideFill;
         public MotionSensor Sensor { get; private set; }
+        public static bool UseAvatar3D = true;
+        public PoseAvatar Avatar { get; private set; }
+        public float CameraAlpha => preview != null ? preview.color.a : 0f;
         public int Score { get; protected set; }
         public enum Phase { Calibrate, Ready, Play, Done }
         public Phase State { get; private set; }
@@ -127,8 +151,8 @@ namespace FamilyAdventure.Presentation
         Image timerFill;
         RawImage preview;
         Text modelText;
-        readonly Image[] limbMarks = new Image[4];
-        float clock, cueTime;
+        float clock, cueTime, poseLostTime;
+        bool poseLostWarned;
         Action finished;
         protected abstract string Instruction { get; }
         public void Begin(string background, string title, Action onFinished)
@@ -137,10 +161,11 @@ namespace FamilyAdventure.Presentation
             Sensor = gameObject.AddComponent<MotionSensor>();
             root = MotionUi.Canvas(transform, title, 45);
             var back = MotionUi.Picture(root, "Background", background); back.preserveAspect = false; back.raycastTarget = true; UiKit.Anchor(back.rectTransform, 0, 0, 1, 1);
-            // Full-screen mirrored camera picture, see-through over the background, so the child sees their
-            // hand exactly where the stars and lines are (the motion grid covers the same full screen).
+            // Full-screen mirrored camera picture: visible only during calibration, then it fades out so the
+            // 2D character stands alone over the game background.
             preview = UiKit.Rect("Camera", root).gameObject.AddComponent<RawImage>(); UiKit.Anchor(preview.rectTransform, 0, 0, 1, 1);
             preview.uvRect = new Rect(1, 0, -1, 1); preview.raycastTarget = false; preview.color = Color.clear;
+            Avatar = UseAvatar3D ? (PoseAvatar)PoseAvatar3D.Create(root) : PoseAvatar2D.Create(root);
             area = UiKit.Rect("Play area", root); UiKit.Anchor(area, 0, 0, 1, 1);
             var bar = UiKit.Rect("Timer", root); UiKit.Skinned(bar.gameObject, UiKit.Skin.Wood); UiKit.Anchor(bar, .3f, .925f, .7f, .975f);
             timerFill = UiKit.Panel("Fill", bar, UiKit.Gold).GetComponent<Image>(); UiKit.Anchor(timerFill.rectTransform, 0, 0, 1, 1, 7);
@@ -151,14 +176,16 @@ namespace FamilyAdventure.Presentation
             countdown = Text(root, "3", 150, .3f, .3f, .7f, .7f);
             MotionUi.Close(root, Quit);
             modelText = Text(root, "", 20, .7f, .01f, .99f, .05f); modelText.alignment = TextAnchor.MiddleRight;
-            for (int i = 0; i < 4; i++)
-            {
-                limbMarks[i] = MotionUi.Picture(root, "Limb " + i, "star"); limbMarks[i].rectTransform.sizeDelta = new Vector2(46, 46);
-                limbMarks[i].color = i < 2 ? new Color(1, .95f, .5f, .9f) : new Color(.5f, .85f, 1, .9f); limbMarks[i].gameObject.SetActive(false);
-            }
             BuildGuide();
             StartCalibration();
             Setup();
+        }
+        public void SetPreviewTexture(Texture texture)
+        {
+            if (preview == null) return;
+            preview.texture = texture;
+            if (texture != null && State == Phase.Calibrate) preview.color = new Color(1, 1, 1, CameraOpacity);
+            else if (texture == null) preview.color = Color.clear;
         }
         protected Text Text(Transform parent, string value, int size, float x0, float y0, float x1, float y1)
         {
@@ -166,6 +193,15 @@ namespace FamilyAdventure.Presentation
             t.alignment = TextAnchor.MiddleCenter; t.font = UiKit.Bold; t.horizontalOverflow = HorizontalWrapMode.Overflow;
             var outline = t.gameObject.AddComponent<Outline>(); outline.effectColor = new Color(.1f, .2f, .15f, .9f); outline.effectDistance = new Vector2(3, -3);
             return t;
+        }
+        // Touch test against what the child sees: with a live pose, only the 2D character's hands and shoes
+        // overlapping the target sprite count. `size` is the target's sprite size (as given to Sprite/Place);
+        // without a pose it falls back to camera motion within `motionRadius`.
+        protected bool Touch(Vector2 uv, float size, float motionRadius, float motionLevel)
+        {
+            if (Avatar != null && Avatar.gameObject.activeInHierarchy && Sensor.PoseActive && Avatar.HasLivePose)
+                return Avatar.Touches(uv, size * 450f * .8f);
+            return Sensor.Energy(uv, motionRadius) > motionLevel;
         }
         protected void Cue(string text, float seconds = 1.2f) { cue.text = text; cueTime = seconds; }
         // Places a sprite image centred on a normalized point, sized as a fraction of screen height.
@@ -208,26 +244,44 @@ namespace FamilyAdventure.Presentation
         void StartCalibration()
         {
             State = Phase.Calibrate; Calibration = 0; Present = false; guide.gameObject.SetActive(true); countdown.gameObject.SetActive(false);
-            cue.text = "Masuk ke dalam garis dan lambaikan tangan!";
+            poseLostTime = 0; poseLostWarned = false;
+            Avatar?.ResetTracking(); Avatar?.SetExpression(AvatarExpression.Normal, 0);
+            cue.text = "Berdiri di dalam garis sampai karakter mengikuti gerakmu!";
             Sensor.Ignore = default;
         }
         protected abstract void Setup();
         protected abstract void Tick(float dt);
+        protected virtual void UpdateAvatar(float dt)
+        {
+            if (Sensor.PoseActive) Avatar.ApplyPose(Sensor.Pose, Sensor.PoseSeenAt, dt);
+            else Avatar.ApplySynthetic(.5f, 0f, false, dt);
+        }
         // Every frame while the child stands in the guide (Calibration restarts at 0 when they move), and once
         // when the still time is complete: games that need a standing baseline record it here.
         protected virtual void Calibrating() { }
         protected virtual void Calibrated() { }
         void Update()
         {
-            if (preview != null && Sensor.Preview != null && preview.texture == null) { preview.texture = Sensor.Preview; preview.color = new Color(1, 1, 1, CameraOpacity); }
+            if (preview != null && Sensor.Preview != null && preview.texture == null) { preview.texture = Sensor.Preview; preview.color = new Color(1, 1, 1, State == Phase.Calibrate ? CameraOpacity : 0f); }
             float dt = Time.unscaledDeltaTime;
             bool pose = Sensor.PoseActive;
-            modelText.text = Sensor.Model.HasValue ? Sensor.Model.Value + (pose ? $"  {Sensor.Pose.milliseconds:0} ms" : "  mencari...") : (Sensor.HasCamera ? "Gerak kamera" : "Tanpa kamera");
-            for (int i = 0; i < 4; i++)
+            bool poseMode = Sensor.Model.HasValue;
+            // The 2D character is always the player on screen; the camera picture is only for calibration.
+            if (Avatar != null && !Avatar.gameObject.activeSelf) Avatar.gameObject.SetActive(true);
+
+            modelText.text = poseMode ? PoseTracker.Label(Sensor.Model.Value) + (pose ? $"  {Sensor.Pose.milliseconds:0} ms" : "  mencari...") : (Sensor.HasCamera ? "Gerak kamera" : "Tanpa kamera");
+            if (State == Phase.Calibrate || pose) { poseLostTime = 0; poseLostWarned = false; }
+            else if (State == Phase.Play && poseMode)
             {
-                bool show = pose && Sensor.Pose.seen[i]; limbMarks[i].gameObject.SetActive(show);
-                if (show) { var r = limbMarks[i].rectTransform; r.anchorMin = r.anchorMax = Sensor.Pose.limbs[i]; r.anchoredPosition = Vector2.zero; }
+                poseLostTime += dt;
+                if (poseLostTime >= PoseLostRevealDelay && !poseLostWarned) { Cue("Kembali ke depan kamera ya!", 2f); poseLostWarned = true; }
             }
+            if (preview != null && preview.texture != null)
+            {
+                float targetAlpha = State == Phase.Calibrate ? CameraOpacity : 0f;
+                preview.color = new Color(1, 1, 1, Mathf.MoveTowards(preview.color.a, targetAlpha, dt * 2f));
+            }
+            if (Avatar != null && Avatar.gameObject.activeSelf) UpdateAvatar(dt);
             if (cueTime > 0 && (cueTime -= dt) <= 0) cue.text = State == Phase.Play ? Instruction : cue.text;
             if (State == Phase.Calibrate)
             {
@@ -236,14 +290,22 @@ namespace FamilyAdventure.Presentation
                 if (!Present)
                 {
                     var inside = new Rect(BodyZone.xMin - .12f, 0, BodyZone.width + .24f, 1);
-                    if (Sensor.Total(inside) > PresenceMotion || Sensor.PoseActive) { Present = true; cue.text = "Berdiri di dalam garis. Tangan dan kaki diam 5 detik!"; }
+                    if (Sensor.Total(inside) > PresenceMotion || Sensor.PoseActive) { Present = true; cue.text = "Bagus! Diam 5 detik untuk mulai!"; }
                     Calibration = 0;
                 }
-                else if (Sensor.Total() > StillLimit) Calibration = 0; else Calibration += dt;
+                else if (Sensor.Total() > StillLimit) Calibration = 0;
+                else
+                {
+                    // Each new still stretch restarts the noise measurement of the 3D bone filter.
+                    if (Calibration == 0) Avatar?.BeginStillCalibration();
+                    Calibration += dt;
+                    if (Sensor.PoseActive) Avatar?.AddStillSample(Sensor.Pose, Sensor.PoseSeenAt);
+                }
                 guideFill.rectTransform.anchorMax = new Vector2(Mathf.Clamp01(Calibration / CalibrationTime), 1);
                 if (Present) Calibrating();
                 if (Calibration >= CalibrationTime)
                 {
+                    Avatar?.EndStillCalibration();
                     Calibrated();
                     guide.gameObject.SetActive(false); countdown.gameObject.SetActive(true); cue.text = Instruction;
                     Sensor.Ignore = HandsAndFeetOnly ? BodyZone : default;
@@ -268,6 +330,7 @@ namespace FamilyAdventure.Presentation
         void Finish()
         {
             State = Phase.Done; cue.text = "";
+            Avatar?.SetExpression(AvatarExpression.Happy, 5f);
             foreach (Transform child in area) child.gameObject.SetActive(false);
             doneBox = UiKit.Panel("Result", root, UiKit.Paper); UiKit.Anchor(doneBox, .3f, .22f, .7f, .72f);
             var banner = UiKit.Banner(doneBox, "Hebat!", 52); var plate = (RectTransform)banner.transform.parent;
@@ -326,16 +389,19 @@ namespace FamilyAdventure.Presentation
             age += dt;
             // Approach: the star grows, then waits to be caught.
             float grow = Mathf.Clamp01(age / 1.2f), size = Mathf.Lerp(.05f, .2f, grow);
-            Place(Star.rectTransform, StarPoint + new Vector2(0, Mathf.Sin(age * 3) * .01f), size);
+            var shown = StarPoint + new Vector2(0, Mathf.Sin(age * 3) * .01f);
+            Place(Star.rectTransform, shown, size);
             Star.rectTransform.localRotation = Quaternion.Euler(0, 0, Mathf.Sin(age * 2) * 10);
-            if (grow >= .6f && Sensor.Energy(StarPoint, .07f) > .35f)
+            if (grow >= .6f && Touch(shown, size, .07f, .35f))
             {
                 Score++; Burst(StarPoint, new Color(1, .9f, .4f)); Cue("Hebat!", .8f);
+                Avatar?.SetExpression(AvatarExpression.Happy, .9f);
                 Destroy(Star.gameObject); Star = null; wait = .5f;
             }
             else if (age > 6)
             {
-                Cue("Coba lagi!", .8f); Destroy(Star.gameObject); Star = null; wait = .5f;
+                Cue("Coba lagi!", .8f); Avatar?.SetExpression(AvatarExpression.Oops, .7f);
+                Destroy(Star.gameObject); Star = null; wait = .5f;
             }
         }
     }
@@ -389,16 +455,17 @@ namespace FamilyAdventure.Presentation
         {
             var point = Leader;
             // Moving on (or just ahead of) the leader pulls it along; the corridor is generous.
-            float energy = Mathf.Max(Sensor.Energy(point, .08f), Sensor.Energy(Point(Progress + .04f), .08f));
+            bool touching = Touch(point, .13f, .08f, .3f) || Touch(Point(Progress + .04f), .13f, .08f, .3f);
             // Where a line passes over the body the star glides on by itself.
-            if (BodyZone.Contains(point)) energy = 1;
-            if (energy > .3f) Progress = Mathf.Min(1, Progress + dt * .22f);
+            if (BodyZone.Contains(point)) touching = true;
+            if (touching) Progress = Mathf.Min(1, Progress + dt * .22f);
             Place(leader.rectTransform, Leader, .13f + Mathf.Sin(Time.unscaledTime * 6) * .01f);
             int lit = Mathf.FloorToInt(Progress * (Path.Length - 1));
             for (int i = 0; i <= lit && i < dots.Count; i++) dots[i].color = new Color(1, .85f, .3f, 1);
             if (Progress >= 1)
             {
                 Score++; Lines++; Burst(point, new Color(1, .9f, .4f)); Cue("Garis selesai!", 1);
+                Avatar?.SetExpression(AvatarExpression.Happy, 1f);
                 NewLine();
             }
         }
@@ -433,12 +500,20 @@ namespace FamilyAdventure.Presentation
                 laneMarks[lane] = pad.GetComponent<Image>();
             }
             player = Sprite("Player", "star", new Vector2(.5f, .14f), .12f); player.color = new Color(.6f, 1f, .7f);
+            player.gameObject.SetActive(false);
+        }
+        protected override void UpdateAvatar(float dt)
+        {
+            if (Sensor.PoseActive) Avatar.ApplyPose(Sensor.Pose, Sensor.PoseSeenAt, dt);
+            else Avatar.ApplySynthetic(Body, 0f, false, dt);
         }
         protected override void Tick(float dt)
         {
             var centre = Sensor.Centroid();
             if (centre.HasValue) Body = Mathf.Lerp(Body, centre.Value.x, 1 - Mathf.Exp(-dt * 6));
-            Place(player.rectTransform, new Vector2(Lanes[BodyLane], .14f), .12f);
+            bool showStar = Avatar == null || !Avatar.gameObject.activeSelf;
+            if (player.gameObject.activeSelf != showStar) player.gameObject.SetActive(showStar);
+            if (showStar) Place(player.rectTransform, new Vector2(Lanes[BodyLane], .14f), .12f);
             for (int lane = 0; lane < 3; lane++)
             {
                 bool danger = rocks.Exists(r => r.lane == lane && r.age > Travel * .25f);
@@ -465,8 +540,8 @@ namespace FamilyAdventure.Presentation
                 Place(rock.image.rectTransform, new Vector2(Mathf.Lerp(.5f, Lanes[rock.lane], t), Mathf.Lerp(.72f, .14f, t)), Mathf.Lerp(.05f, .2f, t));
                 rock.image.rectTransform.localRotation = Quaternion.Euler(0, 0, -rock.age * 160);
                 if (t < 1) continue;
-                if (rock.lane == BodyLane) { Hits++; Cue("Awas!", .8f); }
-                else { Score++; Burst(new Vector2(Lanes[BodyLane], .2f), new Color(.7f, 1, .7f)); Cue("Hebat!", .6f); }
+                if (rock.lane == BodyLane) { Hits++; Cue("Awas!", .8f); Avatar?.SetExpression(AvatarExpression.Oops, .8f); }
+                else { Score++; Burst(new Vector2(Lanes[BodyLane], .2f), new Color(.7f, 1, .7f)); Cue("Hebat!", .6f); Avatar?.SetExpression(AvatarExpression.Happy, .7f); }
                 Destroy(rock.image.gameObject); rocks.RemoveAt(i);
             }
         }

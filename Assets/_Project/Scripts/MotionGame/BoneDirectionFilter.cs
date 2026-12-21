@@ -1,0 +1,300 @@
+using UnityEngine;
+namespace FamilyAdventure.Presentation
+{
+    // How the 3D avatar smooths its limbs. OneEuro = the original per-joint One Euro filter on screen points.
+    // KalmanS2 = uncertainty-aware bone filter: BlazePose world landmarks -> bone direction on the unit sphere,
+    // filtered by SphereKalman with direction-dependent noise from BoneNoise (needs world landmarks).
+    public enum BoneFilterMode { OneEuro, KalmanS2 }
+
+    // K1 + K2: noise of one bone. SigmaDelta is the 3x3 covariance (m^2) of the bone vector
+    // delta = child - parent, which already equals Sa + Sb - Sab - Sba (cross-covariance included).
+    public sealed class BoneNoise
+    {
+        // Prior until a still calibration is available: depth noise ~2.5x the image-plane noise, as reported for
+        // monocular 3D pose (Wehrbein et al. 2021: 42.4 mm z vs ~18 mm x/y).
+        public const double PriorSigmaXY = .008, PriorSigmaZ = .02;
+        // Floor so a very still calibration never makes the filter overconfident (3 mm per axis).
+        public const double FloorVariance = 9e-6;
+
+        public readonly double[,] SigmaDelta = new double[3, 3];
+        public float Length = .25f;
+        public bool Calibrated;
+        public int Samples;
+
+        public BoneNoise() { SetPrior(); }
+
+        public void SetPrior()
+        {
+            System.Array.Clear(SigmaDelta, 0, 9);
+            SigmaDelta[0, 0] = SigmaDelta[1, 1] = 2 * PriorSigmaXY * PriorSigmaXY;
+            SigmaDelta[2, 2] = 2 * PriorSigmaZ * PriorSigmaZ;
+            Calibrated = false; Samples = 0;
+        }
+
+        // K2: first-order propagation to the bone direction d = delta/|delta|. The Jacobian is (I - d d^T)/L, so in
+        // a tangent basis E = [e1 e2] (both orthogonal to d) the 2x2 covariance is E^T SigmaDelta E / L^2.
+        public void Tangent(Vector3 e1, Vector3 e2, float length, out double r11, out double r12, out double r22)
+        {
+            double l2 = Mathf.Max(length, .03f); l2 *= l2;
+            r11 = Quad(e1, e1) / l2; r12 = Quad(e1, e2) / l2; r22 = Quad(e2, e2) / l2;
+        }
+
+        double Quad(Vector3 a, Vector3 b)
+        {
+            double s = 0;
+            for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) s += a[i] * SigmaDelta[i, j] * b[j];
+            return s;
+        }
+
+        // Largest / smallest eigenvalue of SigmaDelta (1 = same noise in every direction).
+        public double EigenRatio()
+        {
+            Eigen3(SigmaDelta, out double a, out double b, out double c);
+            double max = System.Math.Max(a, System.Math.Max(b, c)), min = System.Math.Min(a, System.Math.Min(b, c));
+            return min > 0 ? max / min : double.PositiveInfinity;
+        }
+
+        // Eigenvalues of a symmetric 3x3 matrix (cyclic Jacobi).
+        public static void Eigen3(double[,] m, out double e0, out double e1, out double e2)
+        {
+            var a = (double[,])m.Clone();
+            for (int sweep = 0; sweep < 30; sweep++)
+            {
+                double off = a[0, 1] * a[0, 1] + a[0, 2] * a[0, 2] + a[1, 2] * a[1, 2];
+                if (off < 1e-30) break;
+                for (int p = 0; p < 2; p++)
+                    for (int q = p + 1; q < 3; q++)
+                    {
+                        if (System.Math.Abs(a[p, q]) < 1e-30) continue;
+                        double theta = (a[q, q] - a[p, p]) / (2 * a[p, q]);
+                        double t = System.Math.Sign(theta) / (System.Math.Abs(theta) + System.Math.Sqrt(theta * theta + 1));
+                        if (theta == 0) t = 1;
+                        double c = 1 / System.Math.Sqrt(t * t + 1), s = t * c;
+                        for (int k = 0; k < 3; k++)
+                        {
+                            double akp = a[k, p], akq = a[k, q];
+                            a[k, p] = c * akp - s * akq; a[k, q] = s * akp + c * akq;
+                        }
+                        for (int k = 0; k < 3; k++)
+                        {
+                            double apk = a[p, k], aqk = a[q, k];
+                            a[p, k] = c * apk - s * aqk; a[q, k] = s * apk + c * aqk;
+                        }
+                    }
+            }
+            e0 = a[0, 0]; e1 = a[1, 1]; e2 = a[2, 2];
+        }
+    }
+
+    // K1: measures SigmaDelta per bone while the child stands still (the game's 5 s calibration). Uses
+    // frame-to-frame differences, Cov(delta_t - delta_{t-1}) / 2, so slow body sway is not counted as jitter.
+    public sealed class StillCalibrator
+    {
+        readonly double[][,] sum;
+        readonly int[] count;
+        readonly Vector3[] last;
+        readonly bool[] hasLast;
+        readonly double[] lengthSum;
+        readonly int[] lengthCount;
+
+        public StillCalibrator(int bones)
+        {
+            sum = new double[bones][,];
+            for (int i = 0; i < bones; i++) sum[i] = new double[3, 3];
+            count = new int[bones]; last = new Vector3[bones]; hasLast = new bool[bones];
+            lengthSum = new double[bones]; lengthCount = new int[bones];
+        }
+
+        public int Count(int bone) => count[bone];
+
+        public void Begin()
+        {
+            for (int i = 0; i < count.Length; i++)
+            {
+                System.Array.Clear(sum[i], 0, 9);
+                count[i] = 0; hasLast[i] = false; lengthSum[i] = 0; lengthCount[i] = 0;
+            }
+        }
+
+        // A frame where the bone was not seen breaks the difference chain.
+        public void Miss(int bone) => hasLast[bone] = false;
+
+        public void Add(int bone, Vector3 delta)
+        {
+            lengthSum[bone] += delta.magnitude; lengthCount[bone]++;
+            if (hasLast[bone])
+            {
+                Vector3 d = delta - last[bone];
+                for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) sum[bone][i, j] += (double)d[i] * d[j];
+                count[bone]++;
+            }
+            last[bone] = delta; hasLast[bone] = true;
+        }
+
+        // Writes the calibrated covariance into noise[bone] when enough differences were collected; otherwise the
+        // bone keeps its prior. Returns how many bones were calibrated.
+        public int Finish(BoneNoise[] noise, int minSamples)
+        {
+            int done = 0;
+            for (int b = 0; b < noise.Length; b++)
+            {
+                if (lengthCount[b] > 0) noise[b].Length = (float)(lengthSum[b] / lengthCount[b]);
+                if (count[b] < minSamples) continue;
+                for (int i = 0; i < 3; i++)
+                    for (int j = 0; j < 3; j++)
+                        noise[b].SigmaDelta[i, j] = sum[b][i, j] / (2.0 * count[b]) + (i == j ? BoneNoise.FloorVariance : 0);
+                noise[b].Calibrated = true; noise[b].Samples = count[b];
+                done++;
+            }
+            return done;
+        }
+    }
+
+    // K3: error-state Kalman filter for a unit direction d on the sphere S^2 with a constant angular-velocity
+    // model. The 4D error state is [tangent rotation (2), angular velocity (2)] in a local basis e1, e2 that is
+    // parallel-transported with d, so Exp/Log have closed forms and no quaternion is treated as four free numbers.
+    public sealed class SphereKalman
+    {
+        // Process noise: white angular acceleration density (rad^2/s^3) while still. It is raised adaptively (up to
+        // MaxProcessScale x) when the smoothed NIS shows the bone is moving more than the model expects, so a still
+        // bone is smoothed hard and a moving one stays responsive. Initial values, to be tuned on recordings.
+        public static double DefaultProcessNoise = .3;
+        public static double MaxProcessScale = 200;
+        // Soft gate (chi^2, 2 dof, 99%): above it the sample is not dropped but its R is inflated by NIS / Gate, so a
+        // single wild sample barely moves the bone while a real fast movement is still followed.
+        public const double Gate = 9.21;
+        const double MaxSpeed = 25;            // rad/s
+
+        public Vector3 D { get; private set; } = Vector3.down;
+        public Vector3 E1 { get; private set; } = Vector3.right;
+        public Vector3 E2 { get; private set; } = Vector3.forward;
+        public bool Initialized { get; private set; }
+        public double LastNis { get; private set; }
+        public double SmoothedNis { get; private set; } = 2;
+        public double ProcessScale => System.Math.Min(MaxProcessScale, System.Math.Max(1, SmoothedNis * SmoothedNis / 4));
+        public Vector3 Velocity => (float)v1 * E1 + (float)v2 * E2;
+
+        double v1, v2;
+        readonly double[,] P = new double[4, 4];
+
+        public void Reset(Vector3 d, double r11 = 1e-3, double r12 = 0, double r22 = 1e-3)
+        {
+            D = d.normalized;
+            Vector3 helper = Mathf.Abs(D.y) < .9f ? Vector3.up : Vector3.right;
+            E1 = Vector3.Cross(helper, D).normalized;
+            E2 = Vector3.Cross(D, E1);
+            v1 = v2 = 0;
+            System.Array.Clear(P, 0, 16);
+            P[0, 0] = r11; P[0, 1] = P[1, 0] = r12; P[1, 1] = r22;
+            P[2, 2] = P[3, 3] = 4; // (2 rad/s)^2
+            Initialized = true; LastNis = 0; SmoothedNis = 2;
+        }
+
+        // Rotates d (and the basis, i.e. parallel transport) along the geodesic given by tangent vector w.
+        void Move(Vector3 w)
+        {
+            float angle = w.magnitude;
+            if (angle < 1e-7f) return;
+            Vector3 axis = Vector3.Cross(D, w / angle);
+            if (axis.sqrMagnitude < 1e-12f) return;
+            Quaternion r = Quaternion.AngleAxis(angle * Mathf.Rad2Deg, axis.normalized);
+            Vector3 d = (r * D).normalized;
+            Vector3 e1 = r * E1;
+            e1 = (e1 - Vector3.Dot(e1, d) * d).normalized;
+            D = d; E1 = e1; E2 = Vector3.Cross(d, e1);
+        }
+
+        public void Predict(float dt, double q = -1)
+        {
+            if (!Initialized || dt <= 0) return;
+            if (q < 0) q = DefaultProcessNoise * ProcessScale;
+            dt = Mathf.Min(dt, .5f);
+            Move(Velocity * dt);
+            // P = F P F^T + Q, F = [[I, dt I], [0, I]].
+            double t = dt;
+            for (int k = 0; k < 2; k++)
+            {
+                // Rows/cols k (angle) and k+2 (velocity) for each axis; the axes stay coupled only through P.
+                for (int j = 0; j < 4; j++) P[k, j] += t * P[k + 2, j];
+                for (int i = 0; i < 4; i++) P[i, k] += t * P[i, k + 2];
+            }
+            double q11 = q * t * t * t / 3, q12 = q * t * t / 2, q22 = q * t;
+            for (int k = 0; k < 2; k++)
+            {
+                P[k, k] += q11; P[k, k + 2] += q12; P[k + 2, k] += q12; P[k + 2, k + 2] += q22;
+            }
+        }
+
+        // Measurement z (unit direction) with 2x2 tangent covariance R. Returns false if the sample was down-weighted
+        // as an outlier by the soft gate.
+        public bool Update(Vector3 z, double r11, double r12, double r22)
+        {
+            z = z.normalized;
+            if (!Initialized) { Reset(z, r11, r12, r22); return true; }
+            // Innovation = Log_d(z) in the local basis.
+            float c = Mathf.Clamp(Vector3.Dot(D, z), -1f, 1f);
+            Vector3 t = z - c * D;
+            float tm = t.magnitude;
+            Vector3 nu = tm > 1e-7f ? t / tm * Mathf.Acos(c) : Vector3.zero;
+            double n1 = Vector3.Dot(nu, E1), n2 = Vector3.Dot(nu, E2);
+
+            double s11 = P[0, 0] + r11, s12 = P[0, 1] + r12, s22 = P[1, 1] + r22;
+            double det = s11 * s22 - s12 * s12;
+            if (det <= 1e-18) { Reset(z, r11, r12, r22); return true; }
+            double i11 = s22 / det, i12 = -s12 / det, i22 = s11 / det;
+            LastNis = n1 * (i11 * n1 + i12 * n2) + n2 * (i12 * n1 + i22 * n2);
+            SmoothedNis = .6 * SmoothedNis + .4 * System.Math.Min(LastNis, 30);
+            bool inlier = LastNis <= Gate;
+            if (!inlier)
+            {
+                double inflate = LastNis / Gate;
+                r11 *= inflate; r12 *= inflate; r22 *= inflate;
+                s11 = P[0, 0] + r11; s12 = P[0, 1] + r12; s22 = P[1, 1] + r22;
+                det = s11 * s22 - s12 * s12;
+                i11 = s22 / det; i12 = -s12 / det; i22 = s11 / det;
+            }
+
+            // K = P H^T S^-1 (4x2), H = [I 0].
+            var K = new double[4, 2];
+            for (int i = 0; i < 4; i++)
+            {
+                K[i, 0] = P[i, 0] * i11 + P[i, 1] * i12;
+                K[i, 1] = P[i, 0] * i12 + P[i, 1] * i22;
+            }
+            double d0 = K[0, 0] * n1 + K[0, 1] * n2, d1 = K[1, 0] * n1 + K[1, 1] * n2;
+            double d2 = K[2, 0] * n1 + K[2, 1] * n2, d3 = K[3, 0] * n1 + K[3, 1] * n2;
+
+            // Joseph form: P = (I - K H) P (I - K H)^T + K R K^T.
+            var A = new double[4, 4];
+            for (int i = 0; i < 4; i++)
+                for (int j = 0; j < 4; j++)
+                    A[i, j] = (i == j ? 1 : 0) - (j < 2 ? K[i, j] : 0);
+            var AP = new double[4, 4];
+            for (int i = 0; i < 4; i++)
+                for (int j = 0; j < 4; j++)
+                {
+                    double s = 0;
+                    for (int k = 0; k < 4; k++) s += A[i, k] * P[k, j];
+                    AP[i, j] = s;
+                }
+            for (int i = 0; i < 4; i++)
+                for (int j = 0; j < 4; j++)
+                {
+                    double s = 0;
+                    for (int k = 0; k < 4; k++) s += AP[i, k] * A[j, k];
+                    s += K[i, 0] * (r11 * K[j, 0] + r12 * K[j, 1]) + K[i, 1] * (r12 * K[j, 0] + r22 * K[j, 1]);
+                    P[i, j] = s;
+                }
+            for (int i = 0; i < 4; i++)
+                for (int j = i + 1; j < 4; j++)
+                    P[i, j] = P[j, i] = .5 * (P[i, j] + P[j, i]);
+
+            // Apply the correction: velocity in the current basis, then move d (transporting the basis).
+            v1 += d2; v2 += d3;
+            double speed = System.Math.Sqrt(v1 * v1 + v2 * v2);
+            if (speed > MaxSpeed) { v1 *= MaxSpeed / speed; v2 *= MaxSpeed / speed; }
+            Move((float)d0 * E1 + (float)d1 * E2);
+            return inlier;
+        }
+    }
+}
