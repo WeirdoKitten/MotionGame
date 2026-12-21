@@ -656,7 +656,8 @@ namespace FamilyAdventure.Presentation
             {
                 if (!BoneLive(b)) continue;
                 Vector3 target = boneFilter[b].D;
-                boneDisplay[b] = snap || boneDisplay[b].sqrMagnitude < .5f ? target : Vector3.Slerp(boneDisplay[b], target, alpha).normalized;
+                // No display smoothing without a filter, so the raw jitter is visible as it is.
+                boneDisplay[b] = snap || Filter == BoneFilterMode.Raw || boneDisplay[b].sqrMagnitude < .5f ? target : Vector3.Slerp(boneDisplay[b], target, alpha).normalized;
             }
             hasDisplay = true;
 
@@ -766,7 +767,9 @@ namespace FamilyAdventure.Presentation
         // K3 per pose sample: bone direction from world landmarks -> predict -> gated update with K2 noise.
         void UpdateBones(PoseResult pose, float timestamp, float dt)
         {
-            bonesActive = Filter == BoneFilterMode.KalmanS2 && pose.hasWorld;
+            // Kalman S2 filters the bone directions; Raw uses the same bones but takes every sample as it is.
+            bool raw = Filter == BoneFilterMode.Raw;
+            bonesActive = (Filter == BoneFilterMode.KalmanS2 || raw) && pose.hasWorld;
             if (!bonesActive) { lastBoneTime = -1f; return; }
             float step = lastBoneTime >= 0f ? Mathf.Clamp(timestamp - lastBoneTime, 0f, .5f) : 0f;
             lastBoneTime = timestamp;
@@ -780,7 +783,8 @@ namespace FamilyAdventure.Presentation
                 float len = delta.magnitude;
                 Vector3 z = delta / len;
                 var kf = boneFilter[b];
-                if (!kf.Initialized || !boneSeen[b] || boneUnseenAge[b] > HoldTime)
+                if (raw) kf.Reset(z);
+                else if (!kf.Initialized || !boneSeen[b] || boneUnseenAge[b] > HoldTime)
                 {
                     kf.Reset(z);
                     boneNoise[b].Tangent(kf.E1, kf.E2, boneNoise[b].Calibrated ? boneNoise[b].Length : len, out double a, out double c, out double d);

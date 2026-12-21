@@ -202,10 +202,16 @@ namespace FamilyAdventure.PlayTests
             Assert.That(buttons.Any(b => b.name == "Model"), Is.True);
             var filter = menu.GetComponentsInChildren<Button>().First(b => b.name == "FilterMode" && b.transform.IsChildOf(menu.transform.Find("Mission menu/Research panel")));
             var before = PoseAvatar3D.Filter;
-            filter.onClick.Invoke();
-            Assert.That(PoseAvatar3D.Filter, Is.Not.EqualTo(before));
-            filter.onClick.Invoke();
+            var seen = new System.Collections.Generic.HashSet<BoneFilterMode>();
+            for (int i = 0; i < 3; i++) { filter.onClick.Invoke(); seen.Add(PoseAvatar3D.Filter); }
+            Assert.That(seen, Is.EquivalentTo(new[] { BoneFilterMode.KalmanS2, BoneFilterMode.OneEuro, BoneFilterMode.Raw }), "Three filter choices");
             Assert.That(PoseAvatar3D.Filter, Is.EqualTo(before));
+            // The superscript two is drawn larger with rich text, not as a plain "2".
+            PoseAvatar3D.Filter = BoneFilterMode.KalmanS2; yield return null;
+            var label = filter.GetComponentInChildren<Text>(); MotionMissionMenu.ShowFilter(label, BoneFilterMode.KalmanS2);
+            Assert.That(label.supportRichText, Is.True);
+            Assert.That(label.text, Does.Contain("\u00b2</size>"));
+            PoseAvatar3D.Filter = before;
             // A quick tap on the close button does not close; holding it for a second does.
             var hold = menu.GetComponentInChildren<HoldButton>();
             hold.Hold(true); yield return null; yield return null; hold.Hold(false);

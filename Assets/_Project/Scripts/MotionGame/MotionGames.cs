@@ -67,7 +67,8 @@ namespace FamilyAdventure.Presentation
             var filterBtn = UiKit.Button(root, FilterName(PoseAvatar3D.Filter), () => { }, false, 60); filterBtn.name = "FilterMode";
             UiKit.Anchor((RectTransform)filterBtn.transform, .52f, .05f, .8f, .14f);
             var filterLabel = filterBtn.GetComponentInChildren<Text>();
-            filterBtn.onClick.AddListener(() => { CycleFilter(); filterLabel.text = FilterName(PoseAvatar3D.Filter); });
+            ShowFilter(filterLabel, PoseAvatar3D.Filter);
+            filterBtn.onClick.AddListener(() => { CycleFilter(); ShowFilter(filterLabel, PoseAvatar3D.Filter); });
             // Labels follow changes made on the researcher panel.
             labels = new[] { modelLabel, filterLabel };
         }
@@ -76,7 +77,7 @@ namespace FamilyAdventure.Presentation
         public void RefreshLabels()
         {
             if (labels == null) return;
-            labels[0].text = ModelName(MotionSensor.PreferredModel); labels[1].text = FilterName(PoseAvatar3D.Filter);
+            labels[0].text = ModelName(MotionSensor.PreferredModel); ShowFilter(labels[1], PoseAvatar3D.Filter);
         }
         // Research settings, shown on the researcher panel.
         public static void CycleModel()
@@ -88,10 +89,21 @@ namespace FamilyAdventure.Presentation
                 : current == PoseModelKind.BlazePoseFull ? PoseModelKind.BlazePoseHeavy
                 : current == PoseModelKind.BlazePoseHeavy ? PoseModelKind.MoveNet : PoseModelKind.BlazePose;
         }
+        // Kalman S2 -> One Euro -> no filter -> Kalman S2.
         public static void CycleFilter() =>
-            PoseAvatar3D.Filter = PoseAvatar3D.Filter == BoneFilterMode.KalmanS2 ? BoneFilterMode.OneEuro : BoneFilterMode.KalmanS2;
-        // Plain "S2": the rounded menu font has no superscript two.
-        public static string FilterName(BoneFilterMode mode) => mode == BoneFilterMode.KalmanS2 ? "Filter: Kalman S2" : "Filter: One Euro";
+            PoseAvatar3D.Filter = PoseAvatar3D.Filter == BoneFilterMode.KalmanS2 ? BoneFilterMode.OneEuro
+                : PoseAvatar3D.Filter == BoneFilterMode.OneEuro ? BoneFilterMode.Raw : BoneFilterMode.KalmanS2;
+        public static string FilterName(BoneFilterMode mode) => mode switch
+        {
+            BoneFilterMode.KalmanS2 => "Filter: Kalman S\u00b2", BoneFilterMode.OneEuro => "Filter: One Euro", _ => "Filter: Tanpa filter",
+        };
+        // Shows a filter name on a label. The font's own superscript two is tiny (it read as an apostrophe), so it is
+        // drawn 1.3x larger: still raised like a superscript, but readable.
+        public static void ShowFilter(Text label, BoneFilterMode mode)
+        {
+            label.supportRichText = true; label.resizeTextForBestFit = false;
+            label.text = FilterName(mode).Replace("\u00b2", "<size=" + Mathf.RoundToInt(label.fontSize * 1.3f) + ">\u00b2</size>");
+        }
         public static string AvatarModeName(bool is3D) => is3D ? "Tampilan: Karakter 3D" : "Tampilan: Skeleton";
         public static string ModelName(PoseModelKind? kind) => kind.HasValue ? "Deteksi: " + PoseTracker.Label(kind.Value) : "Deteksi: Gerak kamera";
         int titleTaps; float firstTap;

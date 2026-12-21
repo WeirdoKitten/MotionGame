@@ -4,7 +4,8 @@ namespace FamilyAdventure.Presentation
     // How the 3D avatar smooths its limbs. OneEuro = the original per-joint One Euro filter on screen points.
     // KalmanS2 = uncertainty-aware bone filter: BlazePose world landmarks -> bone direction on the unit sphere,
     // filtered by SphereKalman with direction-dependent noise from BoneNoise (needs world landmarks).
-    public enum BoneFilterMode { OneEuro, KalmanS2 }
+    // Raw = no filter: each bone points exactly where the latest world landmarks say (for demos and eyeballing noise).
+    public enum BoneFilterMode { OneEuro, KalmanS2, Raw }
 
     // K1 + K2: noise of one bone. SigmaDelta is the 3x3 covariance (m^2) of the bone vector
     // delta = child - parent, which already equals Sa + Sb - Sab - Sba (cross-covariance included).

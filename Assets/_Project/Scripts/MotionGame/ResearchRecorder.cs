@@ -274,7 +274,8 @@ namespace FamilyAdventure.Presentation
             var filter = UiKit.Button(card, MotionMissionMenu.FilterName(PoseAvatar3D.Filter), () => { }, false, 56); filter.name = "FilterMode";
             UiKit.Anchor((RectTransform)filter.transform, .51f, .64f, .92f, .74f);
             var filterLabel = filter.GetComponentInChildren<Text>();
-            filter.onClick.AddListener(() => { MotionMissionMenu.CycleFilter(); filterLabel.text = MotionMissionMenu.FilterName(PoseAvatar3D.Filter); });
+            MotionMissionMenu.ShowFilter(filterLabel, PoseAvatar3D.Filter);
+            filter.onClick.AddListener(() => { MotionMissionMenu.CycleFilter(); MotionMissionMenu.ShowFilter(filterLabel, PoseAvatar3D.Filter); });
             var record = UiKit.Button(card, RecordName(), () => { }, false, 60); record.name = "RecordGames";
             UiKit.Anchor((RectTransform)record.transform, .08f, .52f, .92f, .62f);
             var recordLabel = record.GetComponentInChildren<Text>();

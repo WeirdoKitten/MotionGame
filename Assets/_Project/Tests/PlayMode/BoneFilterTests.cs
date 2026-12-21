@@ -195,6 +195,42 @@ namespace FamilyAdventure.PlayTests
             Assert.That(AngleRad(kf.D, jumped) * Mathf.Rad2Deg, Is.LessThan(5f), "a jump that persists is followed");
         }
 
+        [UnityTest] public IEnumerator Avatar3D_RawModeFollowsEachSampleUnsmoothed()
+        {
+            var previous = PoseAvatar3D.Filter;
+            PoseAvatar3D.Filter = BoneFilterMode.Raw;
+            var canvasGo = new GameObject("RawCanvas", typeof(RectTransform), typeof(Canvas), typeof(UnityEngine.UI.CanvasScaler));
+            canvasGo.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
+            var avatar = PoseAvatar3D.Create(canvasGo.transform);
+            try
+            {
+                var pose = new PoseResult();
+                void Set(PoseJoint j, Vector3 world) { pose.joints[(int)j] = new Vector2(.5f + world.x * .3f, .45f + world.y * .4f); pose.jointSeen[(int)j] = true; pose.world[(int)j] = world; }
+                void Fill(Vector3 leftWrist)
+                {
+                    pose.Clear(); pose.found = true; pose.hasWorld = true;
+                    Set(PoseJoint.Nose, new Vector3(0, .62f, -.08f)); Set(PoseJoint.LeftEar, new Vector3(-.07f, .64f, 0)); Set(PoseJoint.RightEar, new Vector3(.07f, .64f, 0));
+                    Set(PoseJoint.LeftShoulder, new Vector3(-.17f, .45f, 0)); Set(PoseJoint.RightShoulder, new Vector3(.17f, .45f, 0));
+                    Set(PoseJoint.LeftElbow, new Vector3(-.43f, .45f, 0)); Set(PoseJoint.LeftWrist, leftWrist);
+                    Set(PoseJoint.RightElbow, new Vector3(.2f, .2f, 0)); Set(PoseJoint.RightWrist, new Vector3(.22f, -.03f, 0));
+                    Set(PoseJoint.LeftHip, new Vector3(-.1f, 0, 0)); Set(PoseJoint.RightHip, new Vector3(.1f, 0, 0));
+                    Set(PoseJoint.LeftKnee, new Vector3(-.1f, -.42f, 0)); Set(PoseJoint.RightKnee, new Vector3(.1f, -.42f, 0));
+                    Set(PoseJoint.LeftAnkle, new Vector3(-.1f, -.82f, 0)); Set(PoseJoint.RightAnkle, new Vector3(.1f, -.82f, 0));
+                    pose.hips = new Vector2(.5f, .45f);
+                }
+                float t = .1f;
+                Fill(new Vector3(-.67f, .45f, 0));
+                for (int i = 0; i < 5; i++) { t += .08f; avatar.ApplyPose(pose, t, .08f); yield return null; }
+                // One sample with the forearm pointing up: the raw bone jumps there at once (a filter would lag).
+                Fill(new Vector3(-.43f, .69f, 0));
+                t += .08f; avatar.ApplyPose(pose, t, 1 / 60f);
+                Assert.That(avatar.BoneLive(PoseAvatar3D.BoneLForearm), Is.True);
+                Assert.That(AngleRad(avatar.BoneDirection(PoseAvatar3D.BoneLForearm), Vector3.up) * Mathf.Rad2Deg, Is.LessThan(1f));
+            }
+            finally { PoseAvatar3D.Filter = previous; Object.Destroy(canvasGo); }
+            yield return null;
+        }
+
         [UnityTest] public IEnumerator Avatar3D_UsesKalmanBoneDirectionsFromWorldLandmarks()
         {
             var previous = PoseAvatar3D.Filter;
