@@ -47,18 +47,12 @@ namespace FamilyAdventure.Presentation
                 var n = UiKit.Label(badge, (i + 1).ToString(), 34, Color.white); UiKit.Anchor(n.rectTransform, 0, 0, 1, 1); n.alignment = TextAnchor.MiddleCenter; n.font = UiKit.Bold;
             }
             MotionUi.Close(root, Close);
-            var avatarBtn = UiKit.Button(root, AvatarModeName(MotionGame.UseAvatar3D), () => { }, false, 60); avatarBtn.name = "AvatarMode";
-            UiKit.Anchor((RectTransform)avatarBtn.transform, .16f, .05f, .40f, .14f);
-            var avatarLabel = avatarBtn.GetComponentInChildren<Text>();
-            avatarBtn.onClick.AddListener(() =>
-            {
-                MotionGame.UseAvatar3D = !MotionGame.UseAvatar3D;
-                avatarLabel.text = AvatarModeName(MotionGame.UseAvatar3D);
-            });
+            // The 3D character is the default; the skeleton view (MotionGame.UseAvatar3D = false) is kept in code, its
+            // menu button hidden for now.
             var model = UiKit.Button(root, ModelName(MotionSensor.PreferredModel), () => { }, false, 60, "hand"); model.name = "Model";
-            UiKit.Anchor((RectTransform)model.transform, .42f, .05f, .68f, .14f);
+            UiKit.Anchor((RectTransform)model.transform, .2f, .05f, .48f, .14f);
             var filterBtn = UiKit.Button(root, FilterName(PoseAvatar3D.Filter), () => { }, false, 60); filterBtn.name = "FilterMode";
-            UiKit.Anchor((RectTransform)filterBtn.transform, .70f, .05f, .95f, .14f);
+            UiKit.Anchor((RectTransform)filterBtn.transform, .52f, .05f, .8f, .14f);
             var filterLabel = filterBtn.GetComponentInChildren<Text>();
             filterBtn.onClick.AddListener(() =>
             {
