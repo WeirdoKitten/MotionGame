@@ -222,6 +222,9 @@ namespace FamilyAdventure.Presentation
         Rect cameraArea = new Rect(0, 0, 1, 1);
         public Rect CameraArea => cameraArea;
         Image cameraBars;
+        RawImage backBlur;
+        // How much of the blurred background shows (1 while counting down and playing, 0 when mapping and done).
+        public float BackgroundBlur => backBlur != null && backBlur.texture != null ? backBlur.color.a : 0f;
         // T-pose silhouette shown over the camera while mapping (null until built).
         public CalibrationGuide Shape { get; private set; }
         public MotionSensor Sensor { get; private set; }
@@ -284,6 +287,10 @@ namespace FamilyAdventure.Presentation
             Sensor = gameObject.AddComponent<MotionSensor>();
             root = MotionUi.Canvas(transform, title, 45);
             var back = MotionUi.Fill(root, "Background", background); back.raycastTarget = true; UiKit.Anchor(back.rectTransform, 0, 0, 1, 1);
+            // A lightly blurred copy over it while playing, so the stars, rocks and character stand out; it fades away
+            // on the result screen to show the scene sharp again. The blur is baked into <background>-blur.png.
+            backBlur = MotionUi.Fill(root, "Background blur", background + "-blur"); UiKit.Anchor(backBlur.rectTransform, 0, 0, 1, 1);
+            backBlur.color = new Color(1, 1, 1, 0);
             // Full-screen mirrored camera picture, fully opaque while mapping (the child sees themself clearly), then
             // it fades out together with the character fading in over the game background.
             cameraBars = UiKit.Panel("Camera bars", root, new Color(.03f, .05f, .04f, 0f)).GetComponent<Image>(); UiKit.Anchor(cameraBars.rectTransform, 0, 0, 1, 1);
@@ -433,6 +440,11 @@ namespace FamilyAdventure.Presentation
                 var bars = cameraBars.color; bars.a = preview.color.a; cameraBars.color = bars;
             }
             ShowGameLayer(State != Phase.Calibrate);
+            if (backBlur != null)
+            {
+                float blur = State == Phase.Ready || State == Phase.Play ? 1f : 0f;
+                backBlur.color = new Color(1, 1, 1, Mathf.MoveTowards(backBlur.color.a, blur, dt * 2f));
+            }
             if (avatarGroup != null)
                 avatarGroup.alpha = State == Phase.Calibrate ? 0f : Mathf.MoveTowards(avatarGroup.alpha, 1f, dt * 3f);
             if (Avatar != null && Avatar.gameObject.activeSelf) UpdateAvatar(dt);

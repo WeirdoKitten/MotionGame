@@ -460,6 +460,7 @@ namespace FamilyAdventure.PlayTests
                 Assert.That(star.AvatarAlpha, Is.GreaterThan(.95f), "Character shown after mapping");
                 Assert.That(star.HudVisible, Is.True, "Timer and score shown in play");
                 Assert.That(star.PlayAreaVisible, Is.True, "Game pieces shown in play");
+                Assert.That(star.BackgroundBlur, Is.GreaterThan(.95f), "Background blurred while playing");
 
                 // Pose lost during play: the camera stays hidden and the character keeps playing.
                 for (float t = 0; t < 2.5f; t += Time.unscaledDeltaTime) yield return null;
@@ -472,6 +473,11 @@ namespace FamilyAdventure.PlayTests
                 Assert.That(star.CameraAlpha, Is.LessThan(.05f), "Camera hidden in play without a pose model");
                 Assert.That(star.Avatar.gameObject.activeInHierarchy, Is.True, "Avatar shown without a pose model");
 
+                // Result screen: the scene is shown sharp again.
+                star.EndNow();
+                for (float t = 0; t < 1f; t += Time.unscaledDeltaTime) yield return null;
+                Assert.That(star.State, Is.EqualTo(MotionGame.Phase.Done));
+                Assert.That(star.BackgroundBlur, Is.LessThan(.05f), "Sharp background on the result screen");
                 star.Quit();
                 yield return null;
                 menu.Close();

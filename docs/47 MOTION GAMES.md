@@ -10,6 +10,8 @@ Spesifikasi sumber: `docs/motion/` (GDD Star Catch, Follow the Line, Avoid the R
 - Selama pengembangan, tombol **Deteksi** dan **Filter** tetap di menu (juga ada di panel Mode Peneliti).
   Tombol tutup harus **ditahan 1 detik** (cincin terisi; ketukan singkat memunculkan "Tahan untuk keluar").
 - Tiap game: hitung mundur 3-2-1 → main 60 detik → layar "Hebat!" (jumlah bintang, Main lagi / Misi lain).
+  Selama hitung mundur dan main, latar diberi blur ringan (`bg-*-blur.png`) supaya bintang, batu dan karakter
+  lebih menonjol; di layar "Hebat!" latar kembali tajam.
   Tidak ada game over; meleset hanya diberi isyarat ringan ("Coba lagi!", "Awas!").
 
 ## Deteksi gerak (`MotionSensor`)
