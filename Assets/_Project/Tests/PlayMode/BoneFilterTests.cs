@@ -244,6 +244,14 @@ namespace FamilyAdventure.PlayTests
                 }
                 Assert.That(drift / legLen, Is.LessThan(.02f), "no shaking feet on the floor");
 
+                // A real small step (the right ankle moves and stays there): the foot glides to the new spot.
+                Fill(0, new Vector3(-.1f, -.42f, 0), new Vector3(-.1f, -.82f, 0), true);
+                pose.joints[(int)PoseJoint.RightAnkle] += new Vector2(.03f, 0f);
+                pose.joints[(int)PoseJoint.RightKnee] += new Vector2(.015f, 0f);
+                yield return Run(1.2f);
+                Assert.That(avatar.AnklePoint(1).x - restR.x, Is.GreaterThan(.05f * legLen), "a planted foot still follows a real step");
+                Assert.That(Mathf.Abs(avatar.SoleGap), Is.LessThan(.02f), "and stays on the floor");
+
                 // One foot up: the other one still stands on the floor.
                 Fill(0, new Vector3(-.1f, -.25f, -.25f), new Vector3(-.1f, -.55f, -.1f), true);
                 yield return Run(1f);

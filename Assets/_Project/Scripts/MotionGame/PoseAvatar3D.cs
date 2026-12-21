@@ -89,11 +89,16 @@ namespace FamilyAdventure.Presentation
         Vector3 lastSoleL, lastSoleR, lastHipL, lastHipR, lastAnkleL, lastAnkleR;
         public bool HasFloor => hasFloor;
 
-        // Foot planting: a foot resting on the floor is locked in place (knee solved by two-bone IK) until it
-        // clearly moves or lifts, so landmark jitter does not shake a standing foot.
-        const float PlantGap = .06f, LiftGap = .09f, ReleaseDist = .14f, PlantSpeed = .9f, PlantFollow = 1.2f;
-        readonly bool[] planted = new bool[2];
-        readonly Vector3[] plantAnkle = new Vector3[2], prevAnkle = new Vector3[2];
+        // Foot planting: a foot resting on the floor is locked in place (knee solved by two-bone IK), together with
+        // its toe direction and shoe offset. Each planted foot has a boundary in space and time: the tracked ankle
+        // must stay outside StepBoundary for StepHold seconds before the foot moves, and then it glides to the new
+        // spot (StepGlide) instead of jumping. Lifting it or moving it far releases it at once (blended).
+        const float PlantGap = .06f, LiftGap = .09f, ReleaseDist = .2f, PlantSpeed = .9f;
+        const float StepBoundary = .06f, StepHold = .2f, StepGlide = .06f, PlantBlendRate = 8f, FootYawRate = 10f;
+        readonly bool[] planted = new bool[2], stepping = new bool[2];
+        readonly float[] outsideTime = new float[2], plantWeight = new float[2], shownFootYaw = new float[2];
+        readonly bool[] hasShownFootYaw = new bool[2];
+        readonly Vector3[] plantAnkle = new Vector3[2], prevAnkle = new Vector3[2], plantOffset = new Vector3[2];
         readonly bool[] hasPrevAnkle = new bool[2];
         public bool FootPlanted(int side) => planted[side < 0 ? 0 : 1];
 
@@ -576,7 +581,7 @@ namespace FamilyAdventure.Presentation
             hasPalm[0] = hasPalm[1] = hasFootYaw[0] = hasFootYaw[1] = false;
             bonesActive = false; lastBoneTime = -1f;
             hasFloor = false; groundShift = 0f; hipTrust = 1f;
-            planted[0] = planted[1] = hasPrevAnkle[0] = hasPrevAnkle[1] = false;
+            for (int f = 0; f < 2; f++) { planted[f] = stepping[f] = hasPrevAnkle[f] = hasShownFootYaw[f] = false; plantWeight[f] = outsideTime[f] = 0f; }
             torsoRest = headRest = Quaternion.identity;
             for (int b = 0; b < BoneCount; b++) { boneSeen[b] = false; boneUnseenAge[b] = 0f; }
             for (int i = 0; i < PoseResult.JointCount; i++)
@@ -1322,8 +1327,8 @@ namespace FamilyAdventure.Presentation
 
                 float legR = LegRadius * s;
                 float torsoYaw = smoothTorsoRot.eulerAngles.y;
-                PlaceLeg(leftLeg, lh, lKnee, lAnkle, lShoe, legR, hasFootYaw[0] ? footYaw[0] : torsoYaw + 14f);
-                PlaceLeg(rightLeg, rh, rKnee, rAnkle, rShoe, legR, hasFootYaw[1] ? footYaw[1] : torsoYaw - 14f);
+                PlaceLeg(leftLeg, lh, lKnee, lAnkle, lShoe, legR, ShownFootYaw(0, hasFootYaw[0] ? footYaw[0] : torsoYaw + 14f, dt));
+                PlaceLeg(rightLeg, rh, rKnee, rAnkle, rShoe, legR, ShownFootYaw(1, hasFootYaw[1] ? footYaw[1] : torsoYaw - 14f, dt));
             }
 
             // Record projected 2D canvas positions for Touches() and tests.
@@ -1483,26 +1488,39 @@ namespace FamilyAdventure.Presentation
         // Lock a resting foot on the floor; release it when the tracked foot moves away or lifts.
         void PlantFoot(int i, Vector3 hip, bool seen, float s, float dt, ref Vector3 knee, ref Vector3 ankle, ref Vector3 shoe)
         {
-            Vector3 shoeOffset = shoe - ankle;
+            Vector3 offsetNow = shoe - ankle;
             float sole = shoe.y - SoleDrop * s - floorY;
             float speed = hasPrevAnkle[i] && dt > 1e-4f ? (ankle - prevAnkle[i]).magnitude / dt : 0f;
             prevAnkle[i] = ankle; hasPrevAnkle[i] = true;
-            if (!seen) { planted[i] = false; return; }
-            if (planted[i])
+            if (!seen) planted[i] = false;
+            else if (planted[i])
             {
-                if ((ankle - plantAnkle[i]).magnitude > ReleaseDist * s || sole > LiftGap * s) planted[i] = false;
+                float off = (ankle - plantAnkle[i]).magnitude;
+                if (off > ReleaseDist * s || sole > LiftGap * s) planted[i] = false;
+                else if (stepping[i])
+                {
+                    // Glide to the new spot (exponential, about StepGlide seconds), then rest there again.
+                    plantAnkle[i] = Vector3.Lerp(plantAnkle[i], ankle, 1f - Mathf.Exp(-dt / StepGlide));
+                    plantOffset[i] = Vector3.Lerp(plantOffset[i], offsetNow, 1f - Mathf.Exp(-dt / StepGlide));
+                    if ((ankle - plantAnkle[i]).magnitude < .01f * s) stepping[i] = false;
+                }
+                else if (off > StepBoundary * s)
+                {
+                    outsideTime[i] += dt;
+                    if (outsideTime[i] >= StepHold) { stepping[i] = true; outsideTime[i] = 0f; }
+                }
+                else outsideTime[i] = 0f;
             }
             else if (sole < PlantGap * s && speed < PlantSpeed * s)
             {
-                planted[i] = true;
-                plantAnkle[i] = ankle;
+                planted[i] = true; stepping[i] = false; outsideTime[i] = 0f;
+                plantAnkle[i] = ankle; plantOffset[i] = offsetNow;
             }
-            if (!planted[i]) return;
-            // Follow slow stance changes, but not frame-to-frame jitter.
-            plantAnkle[i] = Vector3.Lerp(plantAnkle[i], ankle, 1f - Mathf.Exp(-dt * PlantFollow));
-            Vector3 target = plantAnkle[i];
-            target.y = floorY + SoleDrop * s - shoeOffset.y; // sole exactly on the floor
+            plantWeight[i] = Mathf.MoveTowards(plantWeight[i], planted[i] ? 1f : 0f, dt * PlantBlendRate);
+            if (plantWeight[i] <= 0f) return;
 
+            Vector3 target = plantAnkle[i];
+            target.y = floorY + SoleDrop * s - plantOffset[i].y; // sole exactly on the floor
             float thigh = ThighLen * s, shin = ShinLen * s;
             Vector3 toTarget = target - hip;
             float d = toTarget.magnitude;
@@ -1515,9 +1533,19 @@ namespace FamilyAdventure.Presentation
             Vector3 bend = knee - (hip + dir * Vector3.Dot(knee - hip, dir));
             if (bend.sqrMagnitude < 1e-8f) bend = Vector3.Cross(dir, Vector3.right);
             if (bend.sqrMagnitude < 1e-8f) bend = Vector3.forward;
-            knee = hip + dir * a + bend.normalized * bendH;
-            ankle = target;
-            shoe = ankle + shoeOffset;
+            Vector3 plantedKnee = hip + dir * a + bend.normalized * bendH;
+            float w = plantWeight[i];
+            knee = Vector3.Lerp(knee, plantedKnee, w);
+            ankle = Vector3.Lerp(ankle, target, w);
+            shoe = ankle + Vector3.Lerp(offsetNow, plantOffset[i], w);
+        }
+
+        // Toe direction shown on screen: held while the foot is planted, eased otherwise.
+        float ShownFootYaw(int i, float target, float dt)
+        {
+            if (!hasShownFootYaw[i]) { shownFootYaw[i] = target; hasShownFootYaw[i] = true; }
+            else if (!planted[i] || stepping[i]) shownFootYaw[i] = Mathf.LerpAngle(shownFootYaw[i], target, 1f - Mathf.Exp(-dt * FootYawRate));
+            return shownFootYaw[i];
         }
 
         /// <summary>The leg's lower half is really tracked (ankle seen, or a live filtered shin).</summary>
