@@ -2,9 +2,10 @@ using UnityEngine;
 using UnityEngine.UI;
 namespace FamilyAdventure.Presentation
 {
-    // Mapping screen guide: a child-shaped T-pose silhouette drawn as an outline over the camera picture, with the
-    // outside dimmed. Each body part turns green when the matching pose joints are inside it, and a hint tells the
-    // child what to fix (step closer/back, spread the arms...).
+    // Mapping screen guide: a child-shaped T-pose silhouette over the camera picture: an outline with a thin
+    // see-through fill, and the outside dimmed. Each body part (outline and fill) turns green when the matching pose
+    // joints are inside it, and a hint tells the child what to fix (step closer/back, spread the arms...). While the
+    // child holds still the fill pulses gently.
     // The figure is designed in "template pixels" and always drawn with its own aspect ratio, scaled to fit the
     // screen, so it is never stretched. Pose points are mapped camera -> screen -> template to be checked.
     public sealed class CalibrationGuide
@@ -38,12 +39,20 @@ namespace FamilyAdventure.Presentation
 
         static readonly Color Idle = new Color(1f, 1f, 1f, .95f);
         static readonly Color Good = new Color(.35f, .95f, .45f, 1f);
+        // Fill inside each part: light enough that the child still sees their body through it, stronger once it fits.
+        public const float IdleFillAlpha = .18f, GoodFillAlpha = .3f;
+        static readonly Color IdleFill = new Color(1f, 1f, 1f, IdleFillAlpha);
+        static readonly Color GoodFill = new Color(.35f, .95f, .45f, GoodFillAlpha);
 
-        static Texture2D[] partTextures;
+        static Texture2D[] partTextures, fillTextures;
         static Rect[] partRects;
         static Texture2D dimTexture;
 
-        readonly RawImage[] parts = new RawImage[PartCount];
+        readonly RawImage[] parts = new RawImage[PartCount], fills = new RawImage[PartCount];
+        // Set by the game while the still count runs: the fill pulses.
+        public bool Holding;
+        float pulseClock;
+        public Color FillColor(Part p) => fills[(int)p].color;
         readonly bool[] fit = new bool[PartCount];
         readonly RectTransform figure;
         float scale = 1f; Vector2 origin; // template -> root-local pixels: origin + (t - Figure.min) * scale
@@ -68,6 +77,8 @@ namespace FamilyAdventure.Presentation
                 return img;
             }
             Layer("Dim", dimTexture, DimArea);
+            // Fills under the outlines.
+            for (int i = 0; i < PartCount; i++) { fills[i] = Layer(((Part)i) + " fill", fillTextures[i], partRects[i]); fills[i].color = IdleFill; }
             for (int i = 0; i < PartCount; i++) { parts[i] = Layer(((Part)i).ToString(), partTextures[i], partRects[i]); parts[i].color = Idle; }
             // The screen size is not known yet when the guide is built: lay it out again whenever the size changes.
             Root.gameObject.AddComponent<RelayoutOnResize>().Bind(Layout);
@@ -76,8 +87,8 @@ namespace FamilyAdventure.Presentation
 
         public void Reset()
         {
-            for (int i = 0; i < PartCount; i++) { fit[i] = false; parts[i].color = Idle; }
-            AllFit = false; Hint = "";
+            for (int i = 0; i < PartCount; i++) { fit[i] = false; parts[i].color = Idle; fills[i].color = IdleFill; }
+            AllFit = false; Hint = ""; Holding = false;
         }
 
         // Fits the figure to the current screen without stretching it.
@@ -167,17 +178,16 @@ namespace FamilyAdventure.Presentation
             else if (!fit[(int)Part.LeftArm] || !fit[(int)Part.RightArm]) Hint = "Rentangkan tangan seperti pesawat!";
             else Hint = "Berdiri tegak di dalam garis kaki ya!";
 
-            float k = 1f - Mathf.Exp(-dt * 12f);
-            for (int i = 0; i < PartCount; i++) parts[i].color = Color.Lerp(parts[i].color, fit[i] ? Good : Idle, k);
+            Recolor(dt);
             return AllFit;
         }
 
         // No pose found: every part goes back to white and the child is asked to show the whole body.
         public bool NoPose(float dt)
         {
-            float k = 1f - Mathf.Exp(-dt * 12f);
-            for (int i = 0; i < PartCount; i++) { fit[i] = false; parts[i].color = Color.Lerp(parts[i].color, Idle, k); }
-            AllFit = false;
+            for (int i = 0; i < PartCount; i++) fit[i] = false;
+            AllFit = false; Holding = false;
+            Recolor(dt);
             Hint = "Berdiri di tengah sampai seluruh badanmu kelihatan!";
             return false;
         }
@@ -242,23 +252,43 @@ namespace FamilyAdventure.Presentation
             }
         }
 
+        // Outline and fill of each part ease toward white (not fitting) or green (fitting); the green fill pulses while
+        // the child holds still.
+        void Recolor(float dt)
+        {
+            float k = 1f - Mathf.Exp(-dt * 12f);
+            pulseClock = Holding ? pulseClock + dt : 0f;
+            float pulse = Holding ? .12f * (.5f + .5f * Mathf.Sin(pulseClock * 2f * Mathf.PI * 1.2f)) : 0f;
+            for (int i = 0; i < PartCount; i++)
+            {
+                parts[i].color = Color.Lerp(parts[i].color, fit[i] ? Good : Idle, k);
+                var fill = fit[i] ? GoodFill : IdleFill;
+                if (fit[i]) fill.a += pulse;
+                fills[i].color = Color.Lerp(fills[i].color, fill, k);
+            }
+        }
+
         static void EnsureTextures()
         {
-            if (partTextures != null && dimTexture != null && System.Array.TrueForAll(partTextures, t => t != null)) return;
-            partTextures = new Texture2D[PartCount]; partRects = new Rect[PartCount];
+            if (partTextures != null && fillTextures != null && dimTexture != null && System.Array.TrueForAll(partTextures, t => t != null)
+                && System.Array.TrueForAll(fillTextures, t => t != null)) return;
+            partTextures = new Texture2D[PartCount]; fillTextures = new Texture2D[PartCount]; partRects = new Rect[PartCount];
             float pad = Stroke + Shadow + Blend;
             for (int part = 0; part < PartCount; part++)
             {
                 Rect b = PartBounds(part);
                 Rect r = Rect.MinMaxRect(Mathf.Floor(b.xMin - pad), Mathf.Floor(b.yMin - pad), Mathf.Ceil(b.xMax + pad), Mathf.Ceil(b.yMax + pad));
                 int w = (int)r.width, h = (int)r.height;
-                var px = new Color32[w * h];
+                var px = new Color32[w * h]; var fillPx = new Color32[w * h];
                 for (int y = 0; y < h; y++)
                     for (int x = 0; x < w; x++)
                     {
                         var p = new Vector2(r.xMin + x + .5f, r.yMin + y + .5f);
                         float d = Silhouette(p, out int nearest);
                         if (nearest != part) continue;
+                        // Fill: solid white inside the part (tinted by the layer colour), soft by one pixel at the edge.
+                        float inside = Mathf.Clamp01(.5f - d);
+                        if (inside > 0f) fillPx[y * w + x] = new Color32(255, 255, 255, (byte)(255f * inside));
                         // White stroke centred on the edge, soft dark shadow just outside it.
                         float stroke = Mathf.Clamp01(Stroke * .5f + .75f - Mathf.Abs(d));
                         float shadow = Mathf.Clamp01((Stroke * .5f + Shadow - d) / Shadow) * (d > 0f ? .55f : 0f);
@@ -270,6 +300,9 @@ namespace FamilyAdventure.Presentation
                 var tex = new Texture2D(w, h, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, name = "Guide " + (Part)part, hideFlags = HideFlags.DontSave };
                 tex.SetPixels32(px); tex.Apply(false, true);
                 partTextures[part] = tex; partRects[part] = r;
+                var fillTex = new Texture2D(w, h, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, name = "Guide fill " + (Part)part, hideFlags = HideFlags.DontSave };
+                fillTex.SetPixels32(fillPx); fillTex.Apply(false, true);
+                fillTextures[part] = fillTex;
             }
             const int dw = 512, dh = 384;
             var dim = new Color32[dw * dh];

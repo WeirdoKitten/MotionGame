@@ -429,6 +429,12 @@ namespace FamilyAdventure.PlayTests
                 Assert.That(star.PoseFits, Is.False);
                 Assert.That(star.Shape.PartFits(CalibrationGuide.Part.LeftArm), Is.False);
                 Assert.That(star.Shape.PartFits(CalibrationGuide.Part.RightArm), Is.True);
+                // The fill shows it too: white and faint on the arm that does not fit, green and stronger on the one that does.
+                var leftFill = star.Shape.FillColor(CalibrationGuide.Part.LeftArm); var rightFill = star.Shape.FillColor(CalibrationGuide.Part.RightArm);
+                Assert.That(leftFill.a, Is.EqualTo(CalibrationGuide.IdleFillAlpha).Within(.02f));
+                Assert.That(leftFill.g, Is.EqualTo(1f).Within(.02f)); Assert.That(leftFill.r, Is.EqualTo(1f).Within(.02f));
+                Assert.That(rightFill.a, Is.GreaterThan(CalibrationGuide.IdleFillAlpha + .05f));
+                Assert.That(rightFill.r, Is.LessThan(.6f), "Fitting part filled green");
                 Assert.That(star.Shape.Hint, Does.Contain("pesawat"));
                 Assert.That(star.Calibration, Is.Zero);
                 Assert.That(star.StillBarVisible, Is.False, "No progress bar before the child fits the guide");

@@ -133,9 +133,10 @@ Spesifikasi: `docs/motion/FamilyAdventure_MotionGame04_JumpAndDuck_GDD_Mechanics
 - Siluet digambar dengan rasionya sendiri (proporsi anak: kepala besar, kaki pendek) dan diskalakan agar muat
   di layar mana pun, tingginya 80% layar (9%–89%, di atas bar progres); teks petunjuk pindah ke paling atas selama mapping (bar waktu belum tampil) dan kembali ke bawah bar waktu saat main. Bar progres bawah
   baru muncul saat hitungan diam berjalan.
-- Panduan = siluet anak pose T (`CalibrationGuide.cs`), hanya garis tepi putih dengan bayangan gelap, area di
-  luar siluet digelapkan 45%. Kepala, badan, kedua tangan dan kedua kaki berubah hijau saat sendi pose yang
-  cocok ada di dalamnya. Petunjuk satu per satu: berdiri di tengah → maju/mundur (panjang badan dibanding
+- Panduan = siluet anak pose T (`CalibrationGuide.cs`): garis tepi putih dengan bayangan gelap plus isi
+  transparan tipis (putih 18%, tubuh anak tetap terlihat), area di luar siluet digelapkan. Kepala, badan, kedua
+  tangan dan kedua kaki (garis dan isinya) berubah hijau (isi 30%) saat sendi pose yang cocok ada di dalamnya;
+  selama hitungan diam isi hijau berdenyut pelan. Petunjuk satu per satu: berdiri di tengah → maju/mundur (panjang badan dibanding
   template) → kaki belum kelihatan → geser ke dalam garis → "Rentangkan tangan seperti pesawat!".
 - Dengan pose aktif, hitungan diam 5 detik hanya berjalan saat semua bagian cocok. Tanpa model pose (gerak
   kamera) aturan lama tetap berlaku.

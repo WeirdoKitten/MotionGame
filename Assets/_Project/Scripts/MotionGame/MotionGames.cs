@@ -451,6 +451,7 @@ namespace FamilyAdventure.Presentation
                     Calibration += dt;
                     if (Sensor.PoseActive) Avatar?.AddStillSample(Sensor.Pose, Sensor.PoseSeenAt);
                 }
+                Shape.Holding = Calibration > 0;
                 guideFill.rectTransform.anchorMax = new Vector2(Mathf.Clamp01(Calibration / CalibrationTime), 1);
                 // The still bar only appears once the child is in place and the count is running.
                 bool counting = Calibration > 0;
