@@ -164,7 +164,9 @@ namespace FamilyAdventure.Presentation
         static string Slug(string s)
         {
             var sb = new StringBuilder();
-            foreach (char c in s.ToLowerInvariant()) sb.Append(char.IsLetterOrDigit(c) ? c : '-');
+            foreach (char c in s.ToLowerInvariant())
+                if (char.IsLetterOrDigit(c)) sb.Append(c);
+                else if (sb.Length > 0 && sb[sb.Length - 1] != '-') sb.Append('-');
             return sb.ToString().Trim('-');
         }
     }
@@ -255,26 +257,35 @@ namespace FamilyAdventure.Presentation
         {
             var panel = UiKit.Panel("Research panel", parent, new Color(.03f, .06f, .05f, .82f)); UiKit.Anchor(panel, 0, 0, 1, 1);
             panel.GetComponent<Image>().raycastTarget = true;
-            var card = UiKit.Panel("Card", panel, UiKit.Paper); UiKit.Anchor(card, .26f, .12f, .74f, .88f);
-            var title = UiKit.Label(card, "Mode Peneliti", 40); UiKit.Anchor(title.rectTransform, .05f, .86f, .95f, .97f); title.alignment = TextAnchor.MiddleCenter;
-            var who = UiKit.Label(card, "", 34); UiKit.Anchor(who.rectTransform, .3f, .7f, .7f, .82f); who.alignment = TextAnchor.MiddleCenter;
+            var card = UiKit.Panel("Card", panel, UiKit.Paper, false); UiKit.Anchor(card, .26f, .08f, .74f, .92f);
+            var title = UiKit.Label(card, "Mode Peneliti", 40); UiKit.Anchor(title.rectTransform, .05f, .88f, .95f, .97f); title.alignment = TextAnchor.MiddleCenter;
+            var who = UiKit.Label(card, "", 34); UiKit.Anchor(who.rectTransform, .3f, .76f, .7f, .86f); who.alignment = TextAnchor.MiddleCenter;
             void ShowWho() => who.text = "Peserta: " + ResearchMode.ParticipantCode;
             ShowWho();
             var minus = UiKit.Button(card, "\u2212", () => { ResearchMode.Participant--; ShowWho(); }, false, 60); minus.name = "ParticipantDown";
-            UiKit.Anchor((RectTransform)minus.transform, .08f, .7f, .27f, .82f);
+            UiKit.Anchor((RectTransform)minus.transform, .08f, .76f, .27f, .86f);
             var plus = UiKit.Button(card, "+", () => { ResearchMode.Participant++; ShowWho(); }, false, 60); plus.name = "ParticipantUp";
-            UiKit.Anchor((RectTransform)plus.transform, .73f, .7f, .92f, .82f);
+            UiKit.Anchor((RectTransform)plus.transform, .73f, .76f, .92f, .86f);
+            // Detection model and bone filter (moved here from the children's menu).
+            var model = UiKit.Button(card, MotionMissionMenu.ModelName(MotionSensor.PreferredModel), () => { }, false, 56); model.name = "Model";
+            UiKit.Anchor((RectTransform)model.transform, .08f, .64f, .49f, .74f);
+            var modelLabel = model.GetComponentInChildren<Text>();
+            model.onClick.AddListener(() => { MotionMissionMenu.CycleModel(); modelLabel.text = MotionMissionMenu.ModelName(MotionSensor.PreferredModel); });
+            var filter = UiKit.Button(card, MotionMissionMenu.FilterName(PoseAvatar3D.Filter), () => { }, false, 56); filter.name = "FilterMode";
+            UiKit.Anchor((RectTransform)filter.transform, .51f, .64f, .92f, .74f);
+            var filterLabel = filter.GetComponentInChildren<Text>();
+            filter.onClick.AddListener(() => { MotionMissionMenu.CycleFilter(); filterLabel.text = MotionMissionMenu.FilterName(PoseAvatar3D.Filter); });
             var record = UiKit.Button(card, RecordName(), () => { }, false, 60); record.name = "RecordGames";
-            UiKit.Anchor((RectTransform)record.transform, .08f, .55f, .92f, .67f);
+            UiKit.Anchor((RectTransform)record.transform, .08f, .52f, .92f, .62f);
             var recordLabel = record.GetComponentInChildren<Text>();
             record.onClick.AddListener(() => { ResearchMode.RecordGames = !ResearchMode.RecordGames; recordLabel.text = RecordName(); });
             var start = UiKit.Button(card, "Mulai sesi rekaman (\u00b1" + Mathf.CeilToInt(RecordingSession.ScriptTime / 60f + .5f) + " menit)", () => startSession(), true, 60);
             start.name = "StartRecording";
-            UiKit.Anchor((RectTransform)start.transform, .08f, .4f, .92f, .52f);
-            var info = UiKit.Label(card, "", 18); UiKit.Anchor(info.rectTransform, .06f, .17f, .94f, .38f); info.alignment = TextAnchor.MiddleCenter;
+            UiKit.Anchor((RectTransform)start.transform, .08f, .4f, .92f, .5f);
+            var info = UiKit.Label(card, "", 18); UiKit.Anchor(info.rectTransform, .06f, .16f, .94f, .38f); info.alignment = TextAnchor.MiddleCenter;
             info.text = "Hanya angka titik tubuh yang disimpan, tanpa video.\n" + ResearchMode.FileCount() + " file di:\n" + ResearchMode.Folder;
             var close = UiKit.Button(card, "Tutup", () => panel.gameObject.SetActive(false), false, 60); close.name = "CloseResearch";
-            UiKit.Anchor((RectTransform)close.transform, .3f, .03f, .7f, .14f);
+            UiKit.Anchor((RectTransform)close.transform, .3f, .03f, .7f, .13f);
             panel.gameObject.AddComponent<ResearchPanelRefresh>().Bind(info);
             return panel;
         }

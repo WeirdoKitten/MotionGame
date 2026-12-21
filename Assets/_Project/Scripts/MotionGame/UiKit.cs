@@ -91,10 +91,12 @@ namespace FamilyAdventure.Presentation
         }
         // Panels take the theme from their colour: paper = framed card, green = leaf, gold = gold,
         // light warm colours = round wooden button base; anything else stays a rounded tinted panel.
-        public static RectTransform Panel(string name, Transform parent, Color color)
+        public static RectTransform Panel(string name, Transform parent, Color color) => Panel(name, parent, color, true);
+        // Paper panels get the framed card skin; `decorate` adds the leaf and flower ornaments around it.
+        public static RectTransform Panel(string name, Transform parent, Color color, bool decorate)
         {
             var r = Rect(name, parent);
-            if (color == Paper) { Skinned(r.gameObject, Skin.Card); Decorate(r); }
+            if (color == Paper) { Skinned(r.gameObject, Skin.Card); if (decorate) Decorate(r); }
             else if (color == Green) Skinned(r.gameObject, Skin.Leaf);
             else if (color == Gold) Skinned(r.gameObject, Skin.Gold, false);
             else { var image = Skinned(r.gameObject, Skin.Soft, false); image.color = color; }
@@ -108,7 +110,7 @@ namespace FamilyAdventure.Presentation
             var t = Resources.Load<Texture2D>("Decor/" + name); if (t == null) return null;
             s = UnityEngine.Sprite.Create(t, new Rect(0, 0, t.width, t.height), new Vector2(.5f, .5f), 100); decor[name] = s; return s;
         }
-        static void Ornament(RectTransform parent, string art, Vector2 corner, Vector2 offset, float width, float angle)
+        public static void Ornament(RectTransform parent, string art, Vector2 corner, Vector2 offset, float width, float angle)
         {
             var sprite = Decor(art); if (sprite == null) return;
             var r = Rect("Decor " + art, parent); r.anchorMin = r.anchorMax = corner;
@@ -118,16 +120,12 @@ namespace FamilyAdventure.Presentation
         }
         public static void Decorate(RectTransform card)
         {
-            // Big bunches on the top corners, smaller ones below, a flower on each bunch and a vine along the top.
-            Ornament(card, "leaves", new Vector2(0, 1), new Vector2(14, -6), 150, 28);
-            Ornament(card, "flower", new Vector2(0, 1), new Vector2(46, 10), 66, 0);
-            Ornament(card, "leaves-small", new Vector2(1, 1), new Vector2(-12, -4), 124, -26);
-            Ornament(card, "flower", new Vector2(1, 1), new Vector2(-40, 12), 52, 0);
-            Ornament(card, "leaves-small", new Vector2(.5f, 1), new Vector2(-30, 4), 70, 70);
-            Ornament(card, "leaves-small", new Vector2(.5f, 1), new Vector2(30, 4), 70, -70);
-            Ornament(card, "leaves-small", new Vector2(1, 0), new Vector2(-10, 14), 104, -150);
-            Ornament(card, "flower", new Vector2(1, 0), new Vector2(-38, 14), 50, 0);
-            Ornament(card, "leaves", new Vector2(0, 0), new Vector2(12, 12), 100, 160);
+            // A few ornaments only (the leaves frame the card without covering its content): a bunch with a flower on
+            // the top-left, a small bunch top-right and bottom-right.
+            Ornament(card, "leaves", new Vector2(0, 1), new Vector2(14, -6), 130, 28);
+            Ornament(card, "flower", new Vector2(0, 1), new Vector2(42, 10), 56, 0);
+            Ornament(card, "leaves-small", new Vector2(1, 1), new Vector2(-12, -4), 104, -26);
+            Ornament(card, "leaves-small", new Vector2(1, 0), new Vector2(-10, 14), 92, -150);
         }
         // Round wooden button base for an icon.
         public static RectTransform Disc(string name, Transform parent)

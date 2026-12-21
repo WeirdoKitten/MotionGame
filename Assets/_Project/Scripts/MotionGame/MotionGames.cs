@@ -10,7 +10,7 @@ namespace FamilyAdventure.Presentation
     // misses only get a light cue.
     public sealed class MotionMissionMenu : MonoBehaviour
     {
-        public static readonly string[] Titles = { "Catch the Star", "Follow the Line", "Avoid the Rock", "Jump & Duck" };
+        public static readonly string[] Titles = { "Tangkap Bintang", "Ikuti Garis", "Hindari Batu", "Lompat & Jongkok" };
         static readonly string[] Backgrounds = { "bg-star", "bg-line", "bg-rock", "bg-jump" };
         Action closed;
         RectTransform root;
@@ -19,58 +19,55 @@ namespace FamilyAdventure.Presentation
         {
             var menu = new GameObject("Motion missions").AddComponent<MotionMissionMenu>(); menu.closed = onClosed; menu.Build(); return menu;
         }
+        // Child-facing menu: the four game cards and a close button only. Detection model and bone filter are research
+        // settings and live in the researcher panel (five taps on the title).
         void Build()
         {
             root = MotionUi.Canvas(transform, "Mission menu", 40);
-            var dim = UiKit.Panel("Dim", root, new Color(.05f, .12f, .08f, .45f)); UiKit.Anchor(dim, 0, 0, 1, 1);
-            var title = UiKit.Banner(root, "Misi Gerak", 46); UiKit.Anchor((RectTransform)title.transform.parent, .33f, .79f, .67f, .93f);
+            // A game scene, softly darkened, behind the cards (filled without stretching).
+            var back = MotionUi.Fill(root, "Background", "bg-star"); UiKit.Anchor(back.rectTransform, 0, 0, 1, 1);
+            var dim = UiKit.Panel("Dim", root, new Color(.04f, .1f, .07f, .62f)); UiKit.Anchor(dim, 0, 0, 1, 1);
+            var title = UiKit.Banner(root, "Misi Gerak", 46); UiKit.Anchor((RectTransform)title.transform.parent, .33f, .8f, .67f, .94f);
             // Five quick taps on the title open the researcher panel (hidden from children).
             var titleButton = title.transform.parent.gameObject.AddComponent<Button>(); titleButton.transition = Selectable.Transition.None;
             titleButton.onClick.AddListener(TitleTapped);
             for (int i = 0; i < Titles.Length; i++)
             {
                 int index = i;
-                float x0 = .045f + i * .235f;
-                var card = UiKit.Panel("Mission " + (i + 1), root, UiKit.Paper); UiKit.Anchor(card, x0, .2f, x0 + .205f, .74f);
+                float x0 = .05f + i * .232f;
+                var card = UiKit.Panel("Mission " + (i + 1), root, UiKit.Paper, false); UiKit.Anchor(card, x0, .12f, x0 + .204f, .72f);
+                // One light ornament per card, away from the number badge.
+                UiKit.Ornament(card, "leaves-small", new Vector2(1, 1), new Vector2(-14, -2), 110, -24);
+                UiKit.Ornament(card, "flower", new Vector2(1, 1), new Vector2(-34, 14), 50, 0);
+                // The whole card is the button: it darkens a little when pressed.
                 var button = card.gameObject.AddComponent<Button>(); button.targetGraphic = card.GetComponent<Image>();
+                var colors = button.colors; colors.highlightedColor = new Color(1f, .97f, .9f); colors.pressedColor = new Color(.82f, .78f, .7f); button.colors = colors;
                 button.onClick.AddListener(() => Play(index));
-                var picture = MotionUi.Picture(card, "Picture", Backgrounds[i]); UiKit.Anchor(picture.rectTransform, 0, .3f, 1, 1, 10);
-                picture.preserveAspect = false; picture.raycastTarget = false;
-                var plate = UiKit.Rect("Title plate", card);
-                if (i < 3) UiKit.Skinned(plate.gameObject, i == 0 ? UiKit.Skin.Gold : i == 1 ? UiKit.Skin.Leaf : UiKit.Skin.Wood);
-                else UiKit.Skinned(plate.gameObject, UiKit.Skin.Soft).color = new Color(.32f, .4f, .78f); // moonlit trail
-                UiKit.Anchor(plate, .06f, .05f, .94f, .26f);
-                var number = UiKit.Label(plate, Titles[i], 30, Color.white); UiKit.Anchor(number.rectTransform, 0, 0, 1, 1, 6);
-                number.alignment = TextAnchor.MiddleCenter; number.font = UiKit.Bold;
-                var o = number.gameObject.AddComponent<Outline>(); o.effectColor = new Color(.25f, .14f, .05f, .85f); o.effectDistance = new Vector2(2, -2);
-                var badge = UiKit.Disc("Number", card); badge.anchorMin = badge.anchorMax = new Vector2(.12f, .9f); badge.sizeDelta = new Vector2(64, 64);
+                var picture = MotionUi.Fill(card, "Picture", Backgrounds[i]); UiKit.Anchor(picture.rectTransform, 0, .24f, 1, 1, 12);
+                // Title printed on the card (not a separate wooden plate that looks like its own button).
+                var name = UiKit.Label(card, Titles[i], 32, UiKit.Ink); name.name = "Title"; UiKit.Anchor(name.rectTransform, .05f, .03f, .95f, .23f, 4);
+                name.alignment = TextAnchor.MiddleCenter; name.font = UiKit.Bold;
+                name.resizeTextForBestFit = true; name.resizeTextMinSize = 18; name.resizeTextMaxSize = 32;
+                var badge = UiKit.Disc("Number", card); badge.anchorMin = badge.anchorMax = new Vector2(.14f, .91f); badge.sizeDelta = new Vector2(64, 64);
                 var n = UiKit.Label(badge, (i + 1).ToString(), 34, Color.white); UiKit.Anchor(n.rectTransform, 0, 0, 1, 1); n.alignment = TextAnchor.MiddleCenter; n.font = UiKit.Bold;
             }
-            MotionUi.Close(root, Close);
-            // The 3D character is the default; the skeleton view (MotionGame.UseAvatar3D = false) is kept in code, its
-            // menu button hidden for now.
-            var model = UiKit.Button(root, ModelName(MotionSensor.PreferredModel), () => { }, false, 60, "hand"); model.name = "Model";
-            UiKit.Anchor((RectTransform)model.transform, .2f, .05f, .48f, .14f);
-            var filterBtn = UiKit.Button(root, FilterName(PoseAvatar3D.Filter), () => { }, false, 60); filterBtn.name = "FilterMode";
-            UiKit.Anchor((RectTransform)filterBtn.transform, .52f, .05f, .8f, .14f);
-            var filterLabel = filterBtn.GetComponentInChildren<Text>();
-            filterBtn.onClick.AddListener(() =>
-            {
-                PoseAvatar3D.Filter = PoseAvatar3D.Filter == BoneFilterMode.KalmanS2 ? BoneFilterMode.OneEuro : BoneFilterMode.KalmanS2;
-                filterLabel.text = FilterName(PoseAvatar3D.Filter);
-            });
-            var label = model.GetComponentInChildren<Text>();
-            model.onClick.AddListener(() =>
-            {
-                // BlazePose Lite -> BlazePose Full -> MoveNet -> camera motion only -> BlazePose Lite (for comparing).
-                var current = MotionSensor.PreferredModel;
-                MotionSensor.PreferredModel = current == PoseModelKind.BlazePose ? PoseModelKind.BlazePoseFull
-                    : current == PoseModelKind.BlazePoseFull ? PoseModelKind.MoveNet
-                    : current == PoseModelKind.MoveNet ? (PoseModelKind?)null : PoseModelKind.BlazePose;
-                label.text = ModelName(MotionSensor.PreferredModel);
-            });
+            // Closing the whole app needs a one-second hold, so a child's stray tap does not end it.
+            MotionUi.HoldClose(root, Close);
+            // The 3D character is the default; the skeleton view (MotionGame.UseAvatar3D = false) is kept in code.
         }
-        public static string FilterName(BoneFilterMode mode) => mode == BoneFilterMode.KalmanS2 ? "Filter: Kalman S\u00b2" : "Filter: One Euro";
+        // Research settings, shown on the researcher panel.
+        public static void CycleModel()
+        {
+            // BlazePose Lite -> BlazePose Full -> MoveNet -> camera motion only -> BlazePose Lite (for comparing).
+            var current = MotionSensor.PreferredModel;
+            MotionSensor.PreferredModel = current == PoseModelKind.BlazePose ? PoseModelKind.BlazePoseFull
+                : current == PoseModelKind.BlazePoseFull ? PoseModelKind.MoveNet
+                : current == PoseModelKind.MoveNet ? (PoseModelKind?)null : PoseModelKind.BlazePose;
+        }
+        public static void CycleFilter() =>
+            PoseAvatar3D.Filter = PoseAvatar3D.Filter == BoneFilterMode.KalmanS2 ? BoneFilterMode.OneEuro : BoneFilterMode.KalmanS2;
+        // Plain "S2": the rounded menu font has no superscript two.
+        public static string FilterName(BoneFilterMode mode) => mode == BoneFilterMode.KalmanS2 ? "Filter: Kalman S2" : "Filter: One Euro";
         public static string AvatarModeName(bool is3D) => is3D ? "Tampilan: Karakter 3D" : "Tampilan: Skeleton";
         public static string ModelName(PoseModelKind? kind) => kind.HasValue ? "Deteksi: " + PoseTracker.Label(kind.Value) : "Deteksi: Gerak kamera";
         int titleTaps; float firstTap;
@@ -131,6 +128,31 @@ namespace FamilyAdventure.Presentation
         public static Image Picture(Transform parent, string name, string sprite)
         {
             var r = UiKit.Rect(name, parent); var image = r.gameObject.AddComponent<Image>(); image.sprite = Sprite(sprite); image.preserveAspect = true; image.raycastTarget = false; return image;
+        }
+        // Picture that fills its box without stretching (cropping the overflow), like CSS object-fit: cover.
+        public static RawImage Fill(Transform parent, string name, string picture)
+        {
+            var r = UiKit.Rect(name, parent); var image = r.gameObject.AddComponent<RawImage>(); image.raycastTarget = false;
+            image.texture = Resources.Load<Texture2D>("Motion/" + picture);
+            r.gameObject.AddComponent<AspectFill>();
+            return image;
+        }
+        // Close button that acts only after being held for `seconds`; a ring fills while held, a quick tap shows a hint.
+        public static RectTransform HoldClose(RectTransform parent, Action action, float seconds = 1f)
+        {
+            var r = UiKit.Disc("Close", parent); r.anchorMin = r.anchorMax = new Vector2(.955f, .925f); r.sizeDelta = new Vector2(78, 78);
+            var ring = UiKit.Rect("Hold ring", r); UiKit.Anchor(ring, 0, 0, 1, 1, -7);
+            var fill = ring.gameObject.AddComponent<Image>(); fill.sprite = UiKit.Sprite(UiKit.Skin.Disc); fill.color = new Color(1f, .85f, .35f, .9f);
+            fill.type = Image.Type.Filled; fill.fillMethod = Image.FillMethod.Radial360; fill.fillOrigin = 2; fill.fillAmount = 0; fill.raycastTarget = false;
+            ring.SetAsFirstSibling();
+            var g = UiKit.Rect("Icon", r); UiKit.Anchor(g, 0, 0, 1, 1, 12); var icon = g.gameObject.AddComponent<IntroIcon>(); icon.symbol = "close"; icon.color = Color.white; icon.raycastTarget = false;
+            var hint = UiKit.Label(parent, "Tahan untuk keluar", 22, Color.white); hint.name = "Close hint"; hint.alignment = TextAnchor.MiddleRight;
+            hint.rectTransform.anchorMin = hint.rectTransform.anchorMax = new Vector2(.925f, .925f); hint.rectTransform.pivot = new Vector2(1, .5f);
+            hint.rectTransform.sizeDelta = new Vector2(320, 40); hint.rectTransform.anchoredPosition = Vector2.zero;
+            var o = hint.gameObject.AddComponent<Outline>(); o.effectColor = new Color(0, 0, 0, .7f); o.effectDistance = new Vector2(2, -2);
+            hint.gameObject.SetActive(false);
+            var hold = r.gameObject.AddComponent<HoldButton>(); hold.Bind(fill, hint.gameObject, seconds, action);
+            return r;
         }
         public static Button Close(RectTransform parent, Action action)
         {
@@ -222,7 +244,7 @@ namespace FamilyAdventure.Presentation
             finished = onFinished; this.title = title;
             Sensor = gameObject.AddComponent<MotionSensor>();
             root = MotionUi.Canvas(transform, title, 45);
-            var back = MotionUi.Picture(root, "Background", background); back.preserveAspect = false; back.raycastTarget = true; UiKit.Anchor(back.rectTransform, 0, 0, 1, 1);
+            var back = MotionUi.Fill(root, "Background", background); back.raycastTarget = true; UiKit.Anchor(back.rectTransform, 0, 0, 1, 1);
             // Full-screen mirrored camera picture, fully opaque while mapping (the child sees themself clearly), then
             // it fades out together with the character fading in over the game background.
             preview = UiKit.Rect("Camera", root).gameObject.AddComponent<RawImage>(); UiKit.Anchor(preview.rectTransform, 0, 0, 1, 1);
@@ -451,6 +473,52 @@ namespace FamilyAdventure.Presentation
             Setup();
         }
         public void Quit() { finished?.Invoke(); Destroy(gameObject); }
+    }
+
+    // Sets a RawImage's uvRect so its texture covers the rect without stretching (cropping the overflow evenly).
+    [RequireComponent(typeof(RawImage))]
+    public sealed class AspectFill : MonoBehaviour
+    {
+        RawImage image;
+        void OnEnable() { Fit(); }
+        void OnRectTransformDimensionsChange() { Fit(); }
+        public void Fit()
+        {
+            if (image == null) image = GetComponent<RawImage>();
+            var tex = image != null ? image.texture : null; var size = ((RectTransform)transform).rect.size;
+            if (tex == null || size.x < 1 || size.y < 1) return;
+            float texAspect = (float)tex.width / tex.height, boxAspect = size.x / size.y;
+            image.uvRect = texAspect > boxAspect
+                ? new Rect((1 - boxAspect / texAspect) * .5f, 0, boxAspect / texAspect, 1)
+                : new Rect(0, (1 - texAspect / boxAspect) * .5f, 1, texAspect / boxAspect);
+        }
+    }
+
+    // Press-and-hold button: the action runs once the ring is full; letting go early empties it and shows a hint.
+    public sealed class HoldButton : MonoBehaviour, UnityEngine.EventSystems.IPointerDownHandler, UnityEngine.EventSystems.IPointerUpHandler, UnityEngine.EventSystems.IPointerExitHandler
+    {
+        Image ring; GameObject hint; float seconds; Action action;
+        bool held; float progress, hintTime;
+        public float Progress => progress;
+        public void Bind(Image fill, GameObject hintObject, float holdSeconds, Action onHeld) { ring = fill; hint = hintObject; seconds = holdSeconds; action = onHeld; }
+        public void OnPointerDown(UnityEngine.EventSystems.PointerEventData e) { held = true; }
+        public void OnPointerUp(UnityEngine.EventSystems.PointerEventData e) { Release(); }
+        public void OnPointerExit(UnityEngine.EventSystems.PointerEventData e) { Release(); }
+        void Release()
+        {
+            if (held && progress < 1f) { hintTime = 2f; if (hint != null) hint.SetActive(true); }
+            held = false;
+        }
+        // Tests (and keyboard users) can hold it from code.
+        public void Hold(bool down) { if (down) held = true; else Release(); }
+        void Update()
+        {
+            float dt = Time.unscaledDeltaTime;
+            progress = held ? Mathf.Min(1f, progress + dt / Mathf.Max(.05f, seconds)) : Mathf.Max(0f, progress - dt * 3f);
+            if (ring != null) ring.fillAmount = progress;
+            if (hintTime > 0 && (hintTime -= dt) <= 0 && hint != null) hint.SetActive(false);
+            if (held && progress >= 1f) { held = false; progress = 0; action?.Invoke(); }
+        }
     }
 
     sealed class MotionSpark : MonoBehaviour

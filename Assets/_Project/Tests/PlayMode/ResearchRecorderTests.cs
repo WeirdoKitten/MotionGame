@@ -165,12 +165,51 @@ namespace FamilyAdventure.PlayTests
                 ResearchMode.RecordGames = true;
                 menu.Play(0); yield return null;
                 Assert.That(menu.Current.Recording, Is.Not.Null);
-                Assert.That(Path.GetFileName(menu.Current.Recording.FilePath), Does.Contain("catch-the-star"));
+                Assert.That(Path.GetFileName(menu.Current.Recording.FilePath), Does.Contain("tangkap-bintang"));
                 menu.Current.Quit(); yield return null;
                 Assert.That(ResearchMode.FileCount(), Is.EqualTo(1));
                 menu.Close(); yield return null;
             }
             finally { ResearchMode.FolderOverride = null; ResearchMode.RecordGames = false; }
+        }
+
+        [UnityTest] public IEnumerator ChildMenuHasOnlyGamesAndHoldToClose()
+        {
+            LogAssert.ignoreFailingMessages = true; MotionSensor.AllowCamera = false;
+            events = new GameObject("Events", typeof(EventSystem));
+            bool closed = false;
+            menu = MotionMissionMenu.Open(() => closed = true);
+            yield return null;
+            var buttons = menu.GetComponentsInChildren<Button>();
+            Assert.That(buttons.Any(b => b.name == "Model" || b.name == "FilterMode" || b.name == "AvatarMode"), Is.False, "No research settings on the children's menu");
+            var titles = menu.GetComponentsInChildren<Text>().Where(t => t.name == "Title").Select(t => t.text).ToArray();
+            Assert.That(titles, Is.EqualTo(MotionMissionMenu.Titles));
+            // Card pictures keep their proportions: the shown part of the texture has the box's aspect.
+            foreach (var fill in menu.GetComponentsInChildren<AspectFill>())
+            {
+                var image = fill.GetComponent<RawImage>(); var size = ((RectTransform)fill.transform).rect.size;
+                float shown = image.texture.width * image.uvRect.width / (image.texture.height * image.uvRect.height);
+                Assert.That(shown, Is.EqualTo(size.x / size.y).Within(.02f), fill.name + " is not stretched");
+            }
+            // Research settings are on the hidden panel.
+            for (int i = 0; i < 5; i++) menu.TitleTapped();
+            buttons = menu.GetComponentsInChildren<Button>();
+            Assert.That(buttons.Any(b => b.name == "Model"), Is.True);
+            var filter = buttons.First(b => b.name == "FilterMode");
+            var before = PoseAvatar3D.Filter;
+            filter.onClick.Invoke();
+            Assert.That(PoseAvatar3D.Filter, Is.Not.EqualTo(before));
+            filter.onClick.Invoke();
+            Assert.That(PoseAvatar3D.Filter, Is.EqualTo(before));
+            // A quick tap on the close button does not close; holding it for a second does.
+            var hold = menu.GetComponentInChildren<HoldButton>();
+            hold.Hold(true); yield return null; yield return null; hold.Hold(false);
+            for (float t = 0; t < .3f; t += Time.unscaledDeltaTime) yield return null;
+            Assert.That(closed, Is.False);
+            hold.Hold(true);
+            for (float t = 0; t < 1.5f && !closed; t += Time.unscaledDeltaTime) yield return null;
+            Assert.That(closed, Is.True);
+            menu = null;
         }
 
         [UnityTearDown] public IEnumerator Clean()
