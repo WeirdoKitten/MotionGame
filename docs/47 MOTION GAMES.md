@@ -50,6 +50,11 @@ Spesifikasi sumber: `docs/motion/` (GDD Star Catch, Follow the Line, Avoid the R
   jelas (kedua kaki terdeteksi, > 0,18 panjang badan di atas lantai) boleh lepas dari lantai. Kaki yang tidak terdeteksi
   berdiri lurus ke bawah (bukan ikut miring badan) dan badan hanya ditarik turun, tidak diangkat (jongkok tetap terlihat).
   Bayangan selalu di lantai. Animasi naik-turun saat diam dihapus.
+- **Kaki menapak dikunci**: kaki yang diam di lantai dikunci di tempatnya (lutut dihitung ulang dengan IK dua tulang)
+  sampai kaki asli bergeser jauh (> 0,14 panjang badan) atau terangkat, jadi getaran landmark tidak membuat kaki gemetar.
+- **Anak dekat ke kamera**: pinggul di tepi bawah gambar hanya tebakan model, jadi tidak dipercaya. Badan digantung dari
+  bahu (satu panjang badan ke bawah) dan berdiri tegak (tanpa condong/membungkuk dari pinggul), berpindah halus dalam
+  ±0,25 detik supaya karakter tidak meloncat.
 
 ## Kalibrasi dan tangan/kaki (update)
 

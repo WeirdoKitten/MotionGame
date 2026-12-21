@@ -206,7 +206,7 @@ namespace FamilyAdventure.PlayTests
             {
                 var pose = new PoseResult();
                 void Set(PoseJoint j, Vector3 world) { pose.joints[(int)j] = new Vector2(.5f + world.x * .3f, .45f + world.y * .4f); pose.jointSeen[(int)j] = true; pose.world[(int)j] = world; }
-                void Fill(float lift, Vector3 leftKnee, Vector3 leftAnkle, bool legs)
+                void Fill(float lift, Vector3 leftKnee, Vector3 leftAnkle, bool legs, float jitter = 0f)
                 {
                     var up = new Vector3(0, lift, 0);
                     pose.Clear(); pose.found = true; pose.hasWorld = true;
@@ -218,7 +218,8 @@ namespace FamilyAdventure.PlayTests
                     if (legs)
                     {
                         Set(PoseJoint.LeftKnee, leftKnee + up); Set(PoseJoint.RightKnee, new Vector3(.1f, -.42f, 0) + up);
-                        Set(PoseJoint.LeftAnkle, leftAnkle + up); Set(PoseJoint.RightAnkle, new Vector3(.1f, -.82f, 0) + up);
+                        var shake = new Vector3(jitter, jitter, 0);
+                        Set(PoseJoint.LeftAnkle, leftAnkle + up + shake); Set(PoseJoint.RightAnkle, new Vector3(.1f, -.82f, 0) + up - shake);
                     }
                     pose.hips = new Vector2(.5f, .45f + lift * .4f);
                 }
@@ -229,6 +230,19 @@ namespace FamilyAdventure.PlayTests
                 yield return Run(1f);
                 Assert.That(avatar.HasFloor, Is.True);
                 Assert.That(Mathf.Abs(avatar.SoleGap), Is.LessThan(.02f), "standing: soles on the floor");
+                Assert.That(avatar.FootPlanted(-1) && avatar.FootPlanted(1), Is.True, "resting feet are planted");
+
+                // Ankle landmarks shaking by about 1 cm: planted feet stay put.
+                Vector3 restL = avatar.AnklePoint(-1), restR = avatar.AnklePoint(1);
+                float legLen = (avatar.AnklePoint(1) - avatar.HipPoint(1)).magnitude;
+                float drift = 0f;
+                for (int k = 0; k < 16; k++)
+                {
+                    Fill(0, new Vector3(-.1f, -.42f, 0), new Vector3(-.1f, -.82f, 0), true, k % 2 == 0 ? .012f : -.012f);
+                    t += .08f; avatar.ApplyPose(pose, t, .08f); yield return null;
+                    drift = Mathf.Max(drift, (avatar.AnklePoint(-1) - restL).magnitude, (avatar.AnklePoint(1) - restR).magnitude);
+                }
+                Assert.That(drift / legLen, Is.LessThan(.02f), "no shaking feet on the floor");
 
                 // One foot up: the other one still stands on the floor.
                 Fill(0, new Vector3(-.1f, -.25f, -.25f), new Vector3(-.1f, -.55f, -.1f), true);
@@ -245,6 +259,13 @@ namespace FamilyAdventure.PlayTests
                     Vector3 leg = avatar.AnklePoint(side) - avatar.HipPoint(side);
                     Assert.That(Vector3.Angle(leg, Vector3.down), Is.LessThan(6f), "unseen leg hangs straight, not bent");
                 }
+
+                // Close to the camera: hips at the frame edge are guesses, so the body hangs from the shoulders.
+                Fill(-1.06f, Vector3.zero, Vector3.zero, false);
+                yield return Run(1f);
+                Assert.That(avatar.HipTrust, Is.LessThan(.05f), "hips at the frame edge are not trusted");
+                Vector3 hipMid = (avatar.HipPoint(-1) + avatar.HipPoint(1)) * .5f;
+                Assert.That(float.IsNaN(hipMid.x), Is.False);
             }
             finally { PoseAvatar3D.Filter = previous; Object.Destroy(canvasGo); }
             yield return null;

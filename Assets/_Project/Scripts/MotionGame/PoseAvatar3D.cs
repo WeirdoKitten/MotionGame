@@ -88,6 +88,19 @@ namespace FamilyAdventure.Presentation
         float floorY, groundShift;
         Vector3 lastSoleL, lastSoleR, lastHipL, lastHipR, lastAnkleL, lastAnkleR;
         public bool HasFloor => hasFloor;
+
+        // Foot planting: a foot resting on the floor is locked in place (knee solved by two-bone IK) until it
+        // clearly moves or lifts, so landmark jitter does not shake a standing foot.
+        const float PlantGap = .06f, LiftGap = .09f, ReleaseDist = .14f, PlantSpeed = .9f, PlantFollow = 1.2f;
+        readonly bool[] planted = new bool[2];
+        readonly Vector3[] plantAnkle = new Vector3[2], prevAnkle = new Vector3[2];
+        readonly bool[] hasPrevAnkle = new bool[2];
+        public bool FootPlanted(int side) => planted[side < 0 ? 0 : 1];
+
+        // Hips at the frame edge (child close to the camera) are guesses: the body then hangs from the shoulders
+        // and stands upright, blending over a quarter second so it does not jump.
+        float hipTrust = 1f;
+        public float HipTrust => hipTrust;
         /// <summary>Lower sole height minus the floor, in body heights (torso lengths); 0 = standing on it.</summary>
         public float SoleGap => hasFloor ? (Mathf.Min(lastSoleL.y, lastSoleR.y) - floorY) / Mathf.Max(1e-4f, bodyScale) : 0f;
         /// <summary>Last drawn hip and ankle of one leg (side -1 = left), stage space. For tests.</summary>
@@ -562,7 +575,8 @@ namespace FamilyAdventure.Presentation
             depthFromWorld = false; hasHeadBaseline = false;
             hasPalm[0] = hasPalm[1] = hasFootYaw[0] = hasFootYaw[1] = false;
             bonesActive = false; lastBoneTime = -1f;
-            hasFloor = false; groundShift = 0f;
+            hasFloor = false; groundShift = 0f; hipTrust = 1f;
+            planted[0] = planted[1] = hasPrevAnkle[0] = hasPrevAnkle[1] = false;
             torsoRest = headRest = Quaternion.identity;
             for (int b = 0; b < BoneCount; b++) { boneSeen[b] = false; boneUnseenAge[b] = 0f; }
             for (int i = 0; i < PoseResult.JointCount; i++)
@@ -1098,6 +1112,12 @@ namespace FamilyAdventure.Presentation
             Vector3 rawLH = hasLH ? J((int)PoseJoint.LeftHip) : Vector3.zero;
             Vector3 rawRH = hasRH ? J((int)PoseJoint.RightHip) : Vector3.zero;
 
+            bool HipTrusted(int i) => jointUnseenAge[i] == 0f && displayJoints[i].y > .04f && displayJoints[i].x > .01f && displayJoints[i].x < .99f;
+            bool hipsTrusted = (hasLH && HipTrusted((int)PoseJoint.LeftHip)) || (hasRH && HipTrusted((int)PoseJoint.RightHip));
+            bool shouldersSeen = hasLS || hasRS;
+            float hipTarget = hipsTrusted || !shouldersSeen ? 1f : 0f;
+            hipTrust = snap ? hipTarget : Mathf.MoveTowards(hipTrust, hipTarget, dt * 4f);
+
             Vector3 hipMid;
             if (hasLH && hasRH) hipMid = (rawLH + rawRH) * .5f;
             else if (hasLH) hipMid = rawLH + new Vector3(bodyScale * .2f, 0f, 0f);
@@ -1112,9 +1132,15 @@ namespace FamilyAdventure.Presentation
             else if (hasLS) rawShoulderMid = rawLS + new Vector3(bodyScale * .3f, 0f, 0f);
             else if (hasRS) rawShoulderMid = rawRS - new Vector3(bodyScale * .3f, 0f, 0f);
             else rawShoulderMid = hipMid + new Vector3(0f, bodyScale, 0f);
+            if (shouldersSeen && hipTrust < 1f)
+            {
+                // Hang the hips straight below the shoulders, one (held) body length down.
+                Vector3 fromShoulders = rawShoulderMid - new Vector3(0f, bodyScale, 0f);
+                hipMid = hasLH || hasRH ? Vector3.Lerp(fromShoulders, hipMid, hipTrust) : fromShoulders;
+            }
 
             float rawScale = bodyScale;
-            if ((hasLS || hasRS) && (hasLH || hasRH))
+            if ((hasLS || hasRS) && hipsTrusted)
                 rawScale = Vector2.Distance(new Vector2(rawShoulderMid.x, rawShoulderMid.y), new Vector2(hipMid.x, hipMid.y));
             else if (hasLS && hasRS)
                 rawScale = Vector2.Distance(new Vector2(rawLS.x, rawLS.y), new Vector2(rawRS.x, rawRS.y)) * 1.45f;
@@ -1144,6 +1170,7 @@ namespace FamilyAdventure.Presentation
             if (JointAvailable((int)PoseJoint.Nose) && (hasLS || hasRS))
                 headPitchTarget = Mathf.Clamp(Mathf.Atan2(DeadZone(Z((int)PoseJoint.Nose) - shoulderZ, PitchDeadZone), torsoUv * .5f) * Mathf.Rad2Deg, -MaxHeadPitch, MaxHeadPitch);
             if (depthFromWorld) { yawTarget = worldYaw; pitchTarget = worldPitch; headPitchTarget = worldHeadPitch; }
+            pitchTarget *= hipTrust; // no forward bend measured against guessed hips
             float depthK = snap ? 1f : 1f - Mathf.Exp(-dt * DepthSmoothRate);
             smoothYaw = Mathf.Lerp(smoothYaw, yawTarget, depthK);
             smoothPitch = Mathf.Lerp(smoothPitch, pitchTarget, depthK);
@@ -1153,7 +1180,7 @@ namespace FamilyAdventure.Presentation
             Vector3 torsoVec = rawShoulderMid - hipMid;
             Vector2 up2D = new Vector2(torsoVec.x, torsoVec.y);
             up2D = up2D.sqrMagnitude > .001f ? up2D.normalized : Vector2.up;
-            float lean = Mathf.Clamp(Vector2.SignedAngle(Vector2.up, up2D), -35f, 35f);
+            float lean = Mathf.Clamp(Vector2.SignedAngle(Vector2.up, up2D), -35f, 35f) * hipTrust;
             Vector2 clampedUp2D = Quaternion.Euler(0f, 0f, lean) * Vector2.up;
             Vector3 up = new Vector3(clampedUp2D.x, clampedUp2D.y, Mathf.Tan(smoothPitch * Mathf.Deg2Rad)).normalized;
 
@@ -1166,7 +1193,8 @@ namespace FamilyAdventure.Presentation
             Vector3 forward = Vector3.Cross(right, up).normalized;
             right = Vector3.Cross(up, forward).normalized;
             // Kalman mode: the torso orientation comes from the filtered virtual bones instead (no extra smoothing).
-            bool torsoFiltered = TorsoFrame(out Quaternion filteredTorso);
+            Quaternion filteredTorso = Quaternion.identity;
+            bool torsoFiltered = hipTrust > .5f && TorsoFrame(out filteredTorso);
             if (torsoFiltered)
             {
                 up = filteredTorso * Vector3.up; forward = filteredTorso * Vector3.forward; right = filteredTorso * Vector3.right;
@@ -1209,6 +1237,11 @@ namespace FamilyAdventure.Presentation
                 hipMid += g; rawShoulderMid += g; shoulderMid += g; ls += g; rs += g; lh += g; rh += g;
                 lElbow += g; lWrist += g; lHand += g; rElbow += g; rWrist += g; rHand += g;
                 lKnee += g; lAnkle += g; lShoe += g; rKnee += g; rAnkle += g; rShoe += g;
+            }
+            if (hasFloor)
+            {
+                PlantFoot(0, lh, lLegSeen && !airborne, s, dt, ref lKnee, ref lAnkle, ref lShoe);
+                PlantFoot(1, rh, rLegSeen && !airborne, s, dt, ref rKnee, ref rAnkle, ref rShoe);
             }
             lastSoleL = lShoe - new Vector3(0f, SoleDrop * s, 0f); lastSoleR = rShoe - new Vector3(0f, SoleDrop * s, 0f);
             lastHipL = lh; lastHipR = rh; lastAnkleL = lAnkle; lastAnkleR = rAnkle;
@@ -1445,6 +1478,46 @@ namespace FamilyAdventure.Presentation
                 if (d.sqrMagnitude > 1e-4f && IsFinite(d)) handDir = Vector3.Lerp(handDir, d.normalized, .5f).normalized;
             }
             hand = wrist + handDir * (HandSize * .34f * s);
+        }
+
+        // Lock a resting foot on the floor; release it when the tracked foot moves away or lifts.
+        void PlantFoot(int i, Vector3 hip, bool seen, float s, float dt, ref Vector3 knee, ref Vector3 ankle, ref Vector3 shoe)
+        {
+            Vector3 shoeOffset = shoe - ankle;
+            float sole = shoe.y - SoleDrop * s - floorY;
+            float speed = hasPrevAnkle[i] && dt > 1e-4f ? (ankle - prevAnkle[i]).magnitude / dt : 0f;
+            prevAnkle[i] = ankle; hasPrevAnkle[i] = true;
+            if (!seen) { planted[i] = false; return; }
+            if (planted[i])
+            {
+                if ((ankle - plantAnkle[i]).magnitude > ReleaseDist * s || sole > LiftGap * s) planted[i] = false;
+            }
+            else if (sole < PlantGap * s && speed < PlantSpeed * s)
+            {
+                planted[i] = true;
+                plantAnkle[i] = ankle;
+            }
+            if (!planted[i]) return;
+            // Follow slow stance changes, but not frame-to-frame jitter.
+            plantAnkle[i] = Vector3.Lerp(plantAnkle[i], ankle, 1f - Mathf.Exp(-dt * PlantFollow));
+            Vector3 target = plantAnkle[i];
+            target.y = floorY + SoleDrop * s - shoeOffset.y; // sole exactly on the floor
+
+            float thigh = ThighLen * s, shin = ShinLen * s;
+            Vector3 toTarget = target - hip;
+            float d = toTarget.magnitude;
+            if (d < 1e-4f) return;
+            Vector3 dir = toTarget / d;
+            float reach = (thigh + shin) * .999f;
+            if (d > reach) { d = reach; target = hip + dir * d; }
+            float a = (thigh * thigh - shin * shin + d * d) / (2f * d);
+            float bendH = Mathf.Sqrt(Mathf.Max(0f, thigh * thigh - a * a));
+            Vector3 bend = knee - (hip + dir * Vector3.Dot(knee - hip, dir));
+            if (bend.sqrMagnitude < 1e-8f) bend = Vector3.Cross(dir, Vector3.right);
+            if (bend.sqrMagnitude < 1e-8f) bend = Vector3.forward;
+            knee = hip + dir * a + bend.normalized * bendH;
+            ankle = target;
+            shoe = ankle + shoeOffset;
         }
 
         /// <summary>The leg's lower half is really tracked (ankle seen, or a live filtered shin).</summary>
