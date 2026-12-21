@@ -59,7 +59,7 @@ namespace FamilyAdventure.Presentation
             MotionUi.HoldClose(root, Close);
             // Development settings (also on the researcher panel). The 3D character is the default; the skeleton view
             // (MotionGame.UseAvatar3D = false) is kept in code, its button hidden.
-            var model = UiKit.Button(root, ModelName(MotionSensor.PreferredModel), () => { }, false, 60, "hand"); model.name = "Model";
+            var model = UiKit.Button(root, ModelName(MotionSensor.PreferredModel), () => { }, false, 60); model.name = "Model";
             UiKit.Anchor((RectTransform)model.transform, .2f, .05f, .48f, .14f);
             var modelLabel = model.GetComponentInChildren<Text>();
             model.onClick.AddListener(() => { CycleModel(); modelLabel.text = ModelName(MotionSensor.PreferredModel); });
