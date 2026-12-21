@@ -484,6 +484,41 @@ namespace FamilyAdventure.PlayTests
             }
         }
 
+        [UnityTest] public IEnumerator MappingShowsTheWholeCameraPictureUncropped()
+        {
+            LogAssert.ignoreFailingMessages = true; MotionSensor.AllowCamera = false;
+            events = new GameObject("Events", typeof(EventSystem));
+            menu = MotionMissionMenu.Open(null);
+            yield return null;
+            menu.Play(0);
+            var game = menu.Current;
+            var tex = new Texture2D(64, 48); // a 4:3 camera
+            try
+            {
+                game.SetPreviewTexture(tex);
+                yield return null; yield return null;
+                var area = game.CameraArea;
+                var screen = ((RectTransform)game.Shape.Root).rect.size;
+                // Whole picture, own aspect, centred, touching two opposite screen edges (no crop, no stretch).
+                Assert.That(area.width * screen.x / (area.height * screen.y), Is.EqualTo(4f / 3f).Within(.01f));
+                Assert.That(Mathf.Max(area.width, area.height), Is.EqualTo(1f).Within(1e-4f));
+                Assert.That(area.center.x, Is.EqualTo(.5f).Within(1e-4f)); Assert.That(area.center.y, Is.EqualTo(.5f).Within(1e-4f));
+                var preview = game.GetComponentsInChildren<UnityEngine.UI.RawImage>().First(r => r.name == "Camera");
+                Assert.That(Mathf.Abs(preview.uvRect.width), Is.EqualTo(1f), "Nothing of the camera picture is cut off");
+                // Pose points map onto the shown picture and back.
+                var uv = new Vector2(.2f, .7f);
+                Assert.That(Vector2.Distance(game.ScreenToCamera(game.CameraToScreen(uv)), uv), Is.LessThan(1e-4f));
+                Assert.That(Vector2.Distance(game.CameraToScreen(Vector2.zero), area.min), Is.LessThan(1e-4f));
+                // The silhouette stays inside the picture, so every part can be reached.
+                var feet = game.Shape.TemplateToScreen01(new Vector2(720, 30)); var head = game.Shape.TemplateToScreen01(new Vector2(720, 830));
+                var hand = game.Shape.TemplateToScreen01(new Vector2(300, 610));
+                Assert.That(feet.y, Is.GreaterThanOrEqualTo(area.yMin)); Assert.That(head.y, Is.LessThanOrEqualTo(area.yMax));
+                Assert.That(hand.x, Is.GreaterThanOrEqualTo(area.xMin));
+            }
+            finally { Object.Destroy(tex); }
+            game.Quit(); yield return null;
+        }
+
         [UnityTearDown] public IEnumerator Clean() { MotionSensor.AllowCamera = true; if (menu != null) Object.Destroy(menu.gameObject); Object.Destroy(events); yield return null; }
     }
 }

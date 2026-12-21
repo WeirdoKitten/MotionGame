@@ -128,8 +128,9 @@ Spesifikasi: `docs/motion/FamilyAdventure_MotionGame04_JumpAndDuck_GDD_Mechanics
 
 ## Layar mapping (scanning)
 
-- Kamera tampil penuh tanpa transparansi dan tanpa ditarik (gambar memenuhi layar, kelebihannya dipotong;
-  `MotionGame.CameraToScreen`). Background, karakter, timer, skor dan elemen game baru muncul setelah mapping.
+- Kamera tampil utuh tanpa transparansi, tanpa ditarik dan **tanpa dipotong** (semua yang dilihat lensa, termasuk
+  kepala dan kaki; sisa layar diberi bidang gelap; `MotionGame.CameraArea`, `CameraToScreen`). Dulu gambar dipotong
+  agar penuh layar (kamera 4:3 di layar 16:10 kehilangan ±17% tinggi). Siluet selalu dimuatkan di dalam area kamera. Background, karakter, timer, skor dan elemen game baru muncul setelah mapping.
 - Siluet digambar dengan rasionya sendiri (proporsi anak: kepala besar, kaki pendek) dan diskalakan agar muat
   di layar mana pun, tingginya 80% layar (9%–89%, di atas bar progres); teks petunjuk pindah ke paling atas selama mapping (bar waktu belum tampil) dan kembali ke bawah bar waktu saat main. Bar progres bawah
   baru muncul saat hitungan diam berjalan.

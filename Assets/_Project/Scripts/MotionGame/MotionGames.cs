@@ -216,9 +216,12 @@ namespace FamilyAdventure.Presentation
         public bool StillBarVisible => guideBar != null && guideBar.gameObject.activeSelf;
         public const float PresenceMotion = 4;
         RectTransform guide, guideBar; Image guideFill;
-        // Visible share of the (mirrored) camera picture: it fills the screen without stretching, cropping the
-        // overflow. Only the mapping screen shows the picture; gameplay keeps using camera uv as screen space.
-        Vector2 cameraView = Vector2.one;
+        // Where the whole (mirrored) camera picture sits on screen (0..1): fitted without stretching and without
+        // cropping, so the child sees everything the lens sees (head and feet included); dark bars fill the rest.
+        // Only the mapping screen shows the picture; gameplay keeps using camera uv as screen space.
+        Rect cameraArea = new Rect(0, 0, 1, 1);
+        public Rect CameraArea => cameraArea;
+        Image cameraBars;
         // T-pose silhouette shown over the camera while mapping (null until built).
         public CalibrationGuide Shape { get; private set; }
         public MotionSensor Sensor { get; private set; }
@@ -283,6 +286,8 @@ namespace FamilyAdventure.Presentation
             var back = MotionUi.Fill(root, "Background", background); back.raycastTarget = true; UiKit.Anchor(back.rectTransform, 0, 0, 1, 1);
             // Full-screen mirrored camera picture, fully opaque while mapping (the child sees themself clearly), then
             // it fades out together with the character fading in over the game background.
+            cameraBars = UiKit.Panel("Camera bars", root, new Color(.03f, .05f, .04f, 0f)).GetComponent<Image>(); UiKit.Anchor(cameraBars.rectTransform, 0, 0, 1, 1);
+            cameraBars.raycastTarget = false;
             preview = UiKit.Rect("Camera", root).gameObject.AddComponent<RawImage>(); UiKit.Anchor(preview.rectTransform, 0, 0, 1, 1);
             preview.uvRect = new Rect(1, 0, -1, 1); preview.raycastTarget = false; preview.color = Color.clear;
             Avatar = UseAvatar3D ? (PoseAvatar)PoseAvatar3D.Create(root) : PoseSkeleton.Create(root);
@@ -315,18 +320,22 @@ namespace FamilyAdventure.Presentation
             else if (texture == null) preview.color = Color.clear;
         }
         // Pose/camera uv (mirrored) -> screen 0..1 of the cropped picture, and back.
-        public Vector2 CameraToScreen(Vector2 uv) => new Vector2((uv.x - (1 - cameraView.x) * .5f) / cameraView.x, (uv.y - (1 - cameraView.y) * .5f) / cameraView.y);
-        public Vector2 ScreenToCamera(Vector2 s) => new Vector2(s.x * cameraView.x + (1 - cameraView.x) * .5f, s.y * cameraView.y + (1 - cameraView.y) * .5f);
+        public Vector2 CameraToScreen(Vector2 uv) => cameraArea.min + Vector2.Scale(uv, cameraArea.size);
+        public Vector2 ScreenToCamera(Vector2 s) => new Vector2((s.x - cameraArea.xMin) / cameraArea.width, (s.y - cameraArea.yMin) / cameraArea.height);
         void FitCameraPicture()
         {
             var tex = preview.texture; var size = root.rect.size;
-            if (tex == null || tex.width < 16 || tex.height < 16 || size.x < 1 || size.y < 1) { cameraView = Vector2.one; }
+            if (tex == null || tex.width < 16 || tex.height < 16 || size.x < 1 || size.y < 1) cameraArea = new Rect(0, 0, 1, 1);
             else
             {
                 float camera = (float)tex.width / tex.height, screen = size.x / size.y;
-                cameraView = camera > screen ? new Vector2(screen / camera, 1f) : new Vector2(1f, camera / screen);
+                // Wider camera: full width, bars above and below; narrower camera: full height, bars at the sides.
+                cameraArea = camera > screen ? new Rect(0, (1 - screen / camera) * .5f, 1, screen / camera)
+                    : new Rect((1 - camera / screen) * .5f, 0, camera / screen, 1);
             }
-            preview.uvRect = new Rect(1 - (1 - cameraView.x) * .5f, (1 - cameraView.y) * .5f, -cameraView.x, cameraView.y);
+            var r = preview.rectTransform;
+            r.anchorMin = cameraArea.min; r.anchorMax = cameraArea.max; r.offsetMin = r.offsetMax = Vector2.zero;
+            preview.uvRect = new Rect(1, 0, -1, 1);
         }
         protected Text Text(Transform parent, string value, int size, float x0, float y0, float x1, float y1)
         {
@@ -421,6 +430,7 @@ namespace FamilyAdventure.Presentation
                 FitCameraPicture();
                 float targetAlpha = State == Phase.Calibrate ? CameraOpacity : 0f;
                 preview.color = new Color(1, 1, 1, Mathf.MoveTowards(preview.color.a, targetAlpha, dt * 2f));
+                var bars = cameraBars.color; bars.a = preview.color.a; cameraBars.color = bars;
             }
             ShowGameLayer(State != Phase.Calibrate);
             if (avatarGroup != null)
@@ -434,7 +444,7 @@ namespace FamilyAdventure.Presentation
                 // With a pose model the child must fit the T-pose silhouette; no pose found (sitting, too close, out
                 // of view) counts as not fitting. Only camera-motion mode (no model) keeps the old rule: be seen in
                 // the guide, then keep still.
-                Shape.Layout();
+                Shape.Area = cameraArea; Shape.Layout();
                 bool poseCheck = poseMode;
                 PoseFits = !poseCheck || (Sensor.PoseActive ? Shape.Check(Sensor.Pose, CameraToScreen, dt) : Shape.NoPose(dt));
                 if (!Present)

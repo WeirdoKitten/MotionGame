@@ -91,15 +91,22 @@ namespace FamilyAdventure.Presentation
             AllFit = false; Hint = ""; Holding = false;
         }
 
-        // Fits the figure to the current screen without stretching it.
+        // Screen area (0..1) showing the camera picture; the figure always fits inside it, so every part can be reached.
+        public Rect Area = new Rect(0, 0, 1, 1);
+        // Fits the figure to the current screen without stretching it: up to 80% of the screen height between the still
+        // bar and the hint text, and inside the camera picture.
         public void Layout()
         {
             Vector2 size = Root.rect.size;
             if (size.x < 1f || size.y < 1f) size = new Vector2(1440f, 900f);
-            scale = Mathf.Min(size.y * FigureHeightShare / Figure.height, size.x * FigureWidthShare / Figure.width);
+            float bottom = Mathf.Max(FigureCenterY - FigureHeightShare * .5f, Area.yMin + .02f);
+            float top = Mathf.Min(FigureCenterY + FigureHeightShare * .5f, Area.yMax - .02f);
+            float width = Mathf.Min(FigureWidthShare, Area.width - .04f);
+            scale = Mathf.Min(size.y * (top - bottom) / Figure.height, size.x * width / Figure.width);
+            float centerY = (bottom + top) * .5f;
             figure.sizeDelta = Figure.size * scale;
-            figure.anchoredPosition = new Vector2(0f, size.y * FigureCenterY);
-            origin = new Vector2(size.x * .5f, size.y * FigureCenterY) - Figure.size * scale * .5f;
+            figure.anchoredPosition = new Vector2(0f, size.y * centerY);
+            origin = new Vector2(size.x * .5f, size.y * centerY) - Figure.size * scale * .5f;
         }
 
         Vector2 RootSize { get { var s = Root.rect.size; return s.x < 1f || s.y < 1f ? new Vector2(1440f, 900f) : s; } }
