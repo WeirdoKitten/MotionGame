@@ -173,7 +173,7 @@ namespace FamilyAdventure.PlayTests
             finally { ResearchMode.FolderOverride = null; ResearchMode.RecordGames = false; }
         }
 
-        [UnityTest] public IEnumerator ChildMenuHasOnlyGamesAndHoldToClose()
+        [UnityTest] public IEnumerator MenuCardsSettingsAndHoldToClose()
         {
             LogAssert.ignoreFailingMessages = true; MotionSensor.AllowCamera = false;
             events = new GameObject("Events", typeof(EventSystem));
@@ -181,7 +181,12 @@ namespace FamilyAdventure.PlayTests
             menu = MotionMissionMenu.Open(() => closed = true);
             yield return null;
             var buttons = menu.GetComponentsInChildren<Button>();
-            Assert.That(buttons.Any(b => b.name == "Model" || b.name == "FilterMode" || b.name == "AvatarMode"), Is.False, "No research settings on the children's menu");
+            // While in development the model and filter settings stay on the menu; the character style button is hidden.
+            Assert.That(buttons.Any(b => b.name == "Model") && buttons.Any(b => b.name == "FilterMode"), Is.True);
+            Assert.That(buttons.Any(b => b.name == "AvatarMode"), Is.False);
+            // Card pictures sit in a rounded mask under the card's leaves and flowers.
+            foreach (var frame in menu.GetComponentsInChildren<Mask>())
+                Assert.That(frame.transform.GetSiblingIndex(), Is.EqualTo(0), "Picture drawn under the ornaments");
             var titles = menu.GetComponentsInChildren<Text>().Where(t => t.name == "Title").Select(t => t.text).ToArray();
             Assert.That(titles, Is.EqualTo(MotionMissionMenu.Titles));
             // Card pictures keep their proportions: the shown part of the texture has the box's aspect.
@@ -195,7 +200,7 @@ namespace FamilyAdventure.PlayTests
             for (int i = 0; i < 5; i++) menu.TitleTapped();
             buttons = menu.GetComponentsInChildren<Button>();
             Assert.That(buttons.Any(b => b.name == "Model"), Is.True);
-            var filter = buttons.First(b => b.name == "FilterMode");
+            var filter = menu.GetComponentsInChildren<Button>().First(b => b.name == "FilterMode" && b.transform.IsChildOf(menu.transform.Find("Mission menu/Research panel")));
             var before = PoseAvatar3D.Filter;
             filter.onClick.Invoke();
             Assert.That(PoseAvatar3D.Filter, Is.Not.EqualTo(before));

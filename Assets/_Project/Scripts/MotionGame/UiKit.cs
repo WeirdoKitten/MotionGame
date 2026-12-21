@@ -120,12 +120,16 @@ namespace FamilyAdventure.Presentation
         }
         public static void Decorate(RectTransform card)
         {
-            // A few ornaments only (the leaves frame the card without covering its content): a bunch with a flower on
-            // the top-left, a small bunch top-right and bottom-right.
-            Ornament(card, "leaves", new Vector2(0, 1), new Vector2(14, -6), 130, 28);
-            Ornament(card, "flower", new Vector2(0, 1), new Vector2(42, 10), 56, 0);
-            Ornament(card, "leaves-small", new Vector2(1, 1), new Vector2(-12, -4), 104, -26);
-            Ornament(card, "leaves-small", new Vector2(1, 0), new Vector2(-10, 14), 92, -150);
+            // Big bunches on the top corners, smaller ones below, a flower on each bunch and a vine along the top.
+            Ornament(card, "leaves", new Vector2(0, 1), new Vector2(14, -6), 150, 28);
+            Ornament(card, "flower", new Vector2(0, 1), new Vector2(46, 10), 66, 0);
+            Ornament(card, "leaves-small", new Vector2(1, 1), new Vector2(-12, -4), 124, -26);
+            Ornament(card, "flower", new Vector2(1, 1), new Vector2(-40, 12), 52, 0);
+            Ornament(card, "leaves-small", new Vector2(.5f, 1), new Vector2(-30, 4), 70, 70);
+            Ornament(card, "leaves-small", new Vector2(.5f, 1), new Vector2(30, 4), 70, -70);
+            Ornament(card, "leaves-small", new Vector2(1, 0), new Vector2(-10, 14), 104, -150);
+            Ornament(card, "flower", new Vector2(1, 0), new Vector2(-38, 14), 50, 0);
+            Ornament(card, "leaves", new Vector2(0, 0), new Vector2(12, 12), 100, 160);
         }
         // Round wooden button base for an icon.
         public static RectTransform Disc(string name, Transform parent)

@@ -19,41 +19,60 @@ namespace FamilyAdventure.Presentation
         {
             var menu = new GameObject("Motion missions").AddComponent<MotionMissionMenu>(); menu.closed = onClosed; menu.Build(); return menu;
         }
-        // Child-facing menu: the four game cards and a close button only. Detection model and bone filter are research
-        // settings and live in the researcher panel (five taps on the title).
         void Build()
         {
             root = MotionUi.Canvas(transform, "Mission menu", 40);
-            // A game scene, softly darkened, behind the cards (filled without stretching).
-            var back = MotionUi.Fill(root, "Background", "bg-star"); UiKit.Anchor(back.rectTransform, 0, 0, 1, 1);
-            var dim = UiKit.Panel("Dim", root, new Color(.04f, .1f, .07f, .62f)); UiKit.Anchor(dim, 0, 0, 1, 1);
-            var title = UiKit.Banner(root, "Misi Gerak", 46); UiKit.Anchor((RectTransform)title.transform.parent, .33f, .8f, .67f, .94f);
-            // Five quick taps on the title open the researcher panel (hidden from children).
+            var dim = UiKit.Panel("Dim", root, new Color(.05f, .12f, .08f, .45f)); UiKit.Anchor(dim, 0, 0, 1, 1);
+            var title = UiKit.Banner(root, "Misi Gerak", 46); UiKit.Anchor((RectTransform)title.transform.parent, .33f, .79f, .67f, .93f);
+            // Five quick taps on the title open the researcher panel.
             var titleButton = title.transform.parent.gameObject.AddComponent<Button>(); titleButton.transition = Selectable.Transition.None;
             titleButton.onClick.AddListener(TitleTapped);
             for (int i = 0; i < Titles.Length; i++)
             {
                 int index = i;
-                float x0 = .05f + i * .232f;
-                var card = UiKit.Panel("Mission " + (i + 1), root, UiKit.Paper, false); UiKit.Anchor(card, x0, .12f, x0 + .204f, .72f);
-                // One light ornament per card, away from the number badge.
-                UiKit.Ornament(card, "leaves-small", new Vector2(1, 1), new Vector2(-14, -2), 110, -24);
-                UiKit.Ornament(card, "flower", new Vector2(1, 1), new Vector2(-34, 14), 50, 0);
-                // The whole card is the button: it darkens a little when pressed.
+                float x0 = .045f + i * .235f;
+                var card = UiKit.Panel("Mission " + (i + 1), root, UiKit.Paper); UiKit.Anchor(card, x0, .2f, x0 + .205f, .74f);
                 var button = card.gameObject.AddComponent<Button>(); button.targetGraphic = card.GetComponent<Image>();
-                var colors = button.colors; colors.highlightedColor = new Color(1f, .97f, .9f); colors.pressedColor = new Color(.82f, .78f, .7f); button.colors = colors;
                 button.onClick.AddListener(() => Play(index));
-                var picture = MotionUi.Fill(card, "Picture", Backgrounds[i]); UiKit.Anchor(picture.rectTransform, 0, .24f, 1, 1, 12);
-                // Title printed on the card (not a separate wooden plate that looks like its own button).
-                var name = UiKit.Label(card, Titles[i], 32, UiKit.Ink); name.name = "Title"; UiKit.Anchor(name.rectTransform, .05f, .03f, .95f, .23f, 4);
+                // Picture with rounded corners, filled without stretching; the card's leaves and flowers stay on top of it.
+                var frame = UiKit.Rect("Picture frame", card); UiKit.Anchor(frame, 0, .3f, 1, 1, 12);
+                var mask = frame.gameObject.AddComponent<Image>(); mask.sprite = UiKit.Sprite(UiKit.Skin.Soft); mask.type = Image.Type.Sliced;
+                mask.pixelsPerUnitMultiplier = 2.2f; mask.raycastTarget = false;
+                frame.gameObject.AddComponent<Mask>().showMaskGraphic = false;
+                var picture = MotionUi.Fill(frame, "Picture", Backgrounds[i]); UiKit.Anchor(picture.rectTransform, 0, 0, 1, 1);
+                frame.SetSiblingIndex(0);
+                var plate = UiKit.Rect("Title plate", card);
+                if (i < 3) UiKit.Skinned(plate.gameObject, i == 0 ? UiKit.Skin.Gold : i == 1 ? UiKit.Skin.Leaf : UiKit.Skin.Wood);
+                else UiKit.Skinned(plate.gameObject, UiKit.Skin.Soft).color = new Color(.32f, .4f, .78f); // moonlit trail
+                UiKit.Anchor(plate, .06f, .05f, .94f, .26f);
+                var name = UiKit.Label(plate, Titles[i], 30, Color.white); name.name = "Title"; UiKit.Anchor(name.rectTransform, 0, 0, 1, 1, 6);
                 name.alignment = TextAnchor.MiddleCenter; name.font = UiKit.Bold;
-                name.resizeTextForBestFit = true; name.resizeTextMinSize = 18; name.resizeTextMaxSize = 32;
-                var badge = UiKit.Disc("Number", card); badge.anchorMin = badge.anchorMax = new Vector2(.14f, .91f); badge.sizeDelta = new Vector2(64, 64);
+                name.resizeTextForBestFit = true; name.resizeTextMinSize = 18; name.resizeTextMaxSize = 30;
+                var o = name.gameObject.AddComponent<Outline>(); o.effectColor = new Color(.25f, .14f, .05f, .85f); o.effectDistance = new Vector2(2, -2);
+                var badge = UiKit.Disc("Number", card); badge.anchorMin = badge.anchorMax = new Vector2(.12f, .9f); badge.sizeDelta = new Vector2(64, 64);
                 var n = UiKit.Label(badge, (i + 1).ToString(), 34, Color.white); UiKit.Anchor(n.rectTransform, 0, 0, 1, 1); n.alignment = TextAnchor.MiddleCenter; n.font = UiKit.Bold;
             }
             // Closing the whole app needs a one-second hold, so a child's stray tap does not end it.
             MotionUi.HoldClose(root, Close);
-            // The 3D character is the default; the skeleton view (MotionGame.UseAvatar3D = false) is kept in code.
+            // Development settings (also on the researcher panel). The 3D character is the default; the skeleton view
+            // (MotionGame.UseAvatar3D = false) is kept in code, its button hidden.
+            var model = UiKit.Button(root, ModelName(MotionSensor.PreferredModel), () => { }, false, 60, "hand"); model.name = "Model";
+            UiKit.Anchor((RectTransform)model.transform, .2f, .05f, .48f, .14f);
+            var modelLabel = model.GetComponentInChildren<Text>();
+            model.onClick.AddListener(() => { CycleModel(); modelLabel.text = ModelName(MotionSensor.PreferredModel); });
+            var filterBtn = UiKit.Button(root, FilterName(PoseAvatar3D.Filter), () => { }, false, 60); filterBtn.name = "FilterMode";
+            UiKit.Anchor((RectTransform)filterBtn.transform, .52f, .05f, .8f, .14f);
+            var filterLabel = filterBtn.GetComponentInChildren<Text>();
+            filterBtn.onClick.AddListener(() => { CycleFilter(); filterLabel.text = FilterName(PoseAvatar3D.Filter); });
+            // Labels follow changes made on the researcher panel.
+            labels = new[] { modelLabel, filterLabel };
+        }
+        Text[] labels;
+        void Update() { RefreshLabels(); }
+        public void RefreshLabels()
+        {
+            if (labels == null) return;
+            labels[0].text = ModelName(MotionSensor.PreferredModel); labels[1].text = FilterName(PoseAvatar3D.Filter);
         }
         // Research settings, shown on the researcher panel.
         public static void CycleModel()
