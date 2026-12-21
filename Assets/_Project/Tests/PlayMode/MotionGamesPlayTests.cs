@@ -386,6 +386,11 @@ namespace FamilyAdventure.PlayTests
                 star.Sensor.UseModel(PoseModelKind.BlazePose);
                 dummyTex = new Texture2D(4, 4);
                 star.SetPreviewTexture(dummyTex);
+                // Before any pose is seen the silhouette already has its full size, and its feet stay above the still bar.
+                yield return null; yield return null;
+                float feet = star.Shape.TemplateToScreen01(new Vector2(720, 30)).y, top = star.Shape.TemplateToScreen01(new Vector2(720, 830)).y;
+                Assert.That(top - feet, Is.EqualTo(.8f).Within(.02f), "Full-size silhouette from the first frames");
+                Assert.That(feet, Is.GreaterThan(.07f), "Silhouette feet clear of the still bar");
 
                 // A child in the mapping T-pose: joints placed where the silhouette expects them on screen.
                 void SetJoint(PoseJoint j, float u, float v) { star.Sensor.Pose.jointSeen[(int)j] = true; star.Sensor.Pose.joints[(int)j] = new Vector2(u, v); }

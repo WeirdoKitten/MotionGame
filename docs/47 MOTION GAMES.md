@@ -131,7 +131,7 @@ Spesifikasi: `docs/motion/FamilyAdventure_MotionGame04_JumpAndDuck_GDD_Mechanics
 - Kamera tampil penuh tanpa transparansi dan tanpa ditarik (gambar memenuhi layar, kelebihannya dipotong;
   `MotionGame.CameraToScreen`). Background, karakter, timer, skor dan elemen game baru muncul setelah mapping.
 - Siluet digambar dengan rasionya sendiri (proporsi anak: kepala besar, kaki pendek) dan diskalakan agar muat
-  di layar mana pun, tingginya 86% layar (3%–89%); teks petunjuk pindah ke paling atas selama mapping (bar waktu belum tampil) dan kembali ke bawah bar waktu saat main. Bar progres bawah
+  di layar mana pun, tingginya 80% layar (9%–89%, di atas bar progres); teks petunjuk pindah ke paling atas selama mapping (bar waktu belum tampil) dan kembali ke bawah bar waktu saat main. Bar progres bawah
   baru muncul saat hitungan diam berjalan.
 - Panduan = siluet anak pose T (`CalibrationGuide.cs`), hanya garis tepi putih dengan bayangan gelap, area di
   luar siluet digelapkan 45%. Kepala, badan, kedua tangan dan kedua kaki berubah hijau saat sendi pose yang

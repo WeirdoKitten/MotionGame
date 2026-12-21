@@ -434,6 +434,7 @@ namespace FamilyAdventure.Presentation
                 // With a pose model the child must fit the T-pose silhouette; no pose found (sitting, too close, out
                 // of view) counts as not fitting. Only camera-motion mode (no model) keeps the old rule: be seen in
                 // the guide, then keep still.
+                Shape.Layout();
                 bool poseCheck = poseMode;
                 PoseFits = !poseCheck || (Sensor.PoseActive ? Shape.Check(Sensor.Pose, CameraToScreen, dt) : Shape.NoPose(dt));
                 if (!Present)

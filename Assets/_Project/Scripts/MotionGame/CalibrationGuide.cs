@@ -13,7 +13,7 @@ namespace FamilyAdventure.Presentation
         public const int PartCount = 6;
         const float Stroke = 7f, Shadow = 5f, Blend = 24f;
         // Figure height as a share of the screen height, and the screen height of the figure's centre.
-        const float FigureHeightShare = .86f, FigureWidthShare = .94f, FigureCenterY = .46f; // .03 to .89, under the hint text at the top
+        const float FigureHeightShare = .8f, FigureWidthShare = .94f, FigureCenterY = .49f; // .09 to .89: above the still bar (.015-.05), under the hint text
 
         // Template (child proportions: big head, short legs; wingspan about equal to height). "Left" is the
         // screen-left side, which is the child's own left in the mirrored picture.
@@ -69,6 +69,8 @@ namespace FamilyAdventure.Presentation
             }
             Layer("Dim", dimTexture, DimArea);
             for (int i = 0; i < PartCount; i++) { parts[i] = Layer(((Part)i).ToString(), partTextures[i], partRects[i]); parts[i].color = Idle; }
+            // The screen size is not known yet when the guide is built: lay it out again whenever the size changes.
+            Root.gameObject.AddComponent<RelayoutOnResize>().Bind(Layout);
             Layout();
         }
 
@@ -281,5 +283,14 @@ namespace FamilyAdventure.Presentation
             dimTexture = new Texture2D(dw, dh, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, name = "Guide dim", hideFlags = HideFlags.DontSave };
             dimTexture.SetPixels32(dim); dimTexture.Apply(false, true);
         }
+    }
+
+    // Calls back whenever its RectTransform changes size (the canvas scaler sets the real size after the first frame).
+    sealed class RelayoutOnResize : MonoBehaviour
+    {
+        System.Action layout;
+        public void Bind(System.Action onResize) => layout = onResize;
+        void OnRectTransformDimensionsChange() => layout?.Invoke();
+        void OnEnable() => layout?.Invoke();
     }
 }
