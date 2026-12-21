@@ -387,20 +387,18 @@ namespace FamilyAdventure.PlayTests
                 dummyTex = new Texture2D(4, 4);
                 star.SetPreviewTexture(dummyTex);
 
+                // A child in the mapping T-pose: joints placed where the silhouette expects them on screen.
+                void SetJoint(PoseJoint j, float u, float v) { star.Sensor.Pose.jointSeen[(int)j] = true; star.Sensor.Pose.joints[(int)j] = new Vector2(u, v); }
+                void Fit(PoseJoint j)
+                {
+                    var uv = star.ScreenToCamera(star.Shape.TemplateToScreen01(CalibrationGuide.TemplateJoint(j)));
+                    SetJoint(j, uv.x, uv.y);
+                }
                 void RefreshPose()
                 {
                     star.Sensor.Pose.found = true;
-                    star.Sensor.Pose.hips = new Vector2(.5f, .45f);
-                    star.Sensor.Pose.jointSeen[(int)PoseJoint.Nose] = true;
-                    star.Sensor.Pose.joints[(int)PoseJoint.Nose] = new Vector2(.5f, .76f);
-                    star.Sensor.Pose.jointSeen[(int)PoseJoint.LeftShoulder] = true;
-                    star.Sensor.Pose.joints[(int)PoseJoint.LeftShoulder] = new Vector2(.43f, .64f);
-                    star.Sensor.Pose.jointSeen[(int)PoseJoint.RightShoulder] = true;
-                    star.Sensor.Pose.joints[(int)PoseJoint.RightShoulder] = new Vector2(.57f, .64f);
-                    star.Sensor.Pose.jointSeen[(int)PoseJoint.LeftHip] = true;
-                    star.Sensor.Pose.joints[(int)PoseJoint.LeftHip] = new Vector2(.45f, .45f);
-                    star.Sensor.Pose.jointSeen[(int)PoseJoint.RightHip] = true;
-                    star.Sensor.Pose.joints[(int)PoseJoint.RightHip] = new Vector2(.55f, .45f);
+                    for (int k = 0; k < PoseResult.JointCount; k++) Fit((PoseJoint)k);
+                    star.Sensor.Pose.hips = (star.Sensor.Pose.joints[(int)PoseJoint.LeftHip] + star.Sensor.Pose.joints[(int)PoseJoint.RightHip]) * .5f;
                     star.Sensor.PoseSeenAt = Time.unscaledTime;
                 }
 
@@ -408,6 +406,35 @@ namespace FamilyAdventure.PlayTests
                 yield return null;
                 Assert.That(star.State, Is.EqualTo(MotionGame.Phase.Calibrate));
                 Assert.That(star.CameraAlpha, Is.GreaterThan(.45f));
+                Assert.That(star.AvatarAlpha, Is.EqualTo(0f), "No character while mapping");
+                Assert.That(star.HudVisible, Is.False, "No timer or score while mapping");
+                Assert.That(star.PlayAreaVisible, Is.False, "No game pieces while mapping");
+
+                // Arms hanging down: the silhouette does not fit, so the still timer never runs and the hint says why.
+                for (float t = 0; t < 1.5f; t += Time.unscaledDeltaTime)
+                {
+                    RefreshPose();
+                    // Left arm hanging next to the body.
+                    var hang = star.ScreenToCamera(star.Shape.TemplateToScreen01(new Vector2(610, 470)));
+                    var hand = star.ScreenToCamera(star.Shape.TemplateToScreen01(new Vector2(605, 360)));
+                    SetJoint(PoseJoint.LeftElbow, hang.x, hang.y); SetJoint(PoseJoint.LeftWrist, hand.x, hand.y);
+                    yield return null;
+                }
+                Assert.That(star.State, Is.EqualTo(MotionGame.Phase.Calibrate));
+                Assert.That(star.PoseFits, Is.False);
+                Assert.That(star.Shape.PartFits(CalibrationGuide.Part.LeftArm), Is.False);
+                Assert.That(star.Shape.PartFits(CalibrationGuide.Part.RightArm), Is.True);
+                Assert.That(star.Shape.Hint, Does.Contain("pesawat"));
+                Assert.That(star.Calibration, Is.Zero);
+                Assert.That(star.StillBarVisible, Is.False, "No progress bar before the child fits the guide");
+
+                // Pose lost (sitting down, too close): the still timer must not run on camera stillness alone.
+                for (float t = 0; t < 1.5f; t += Time.unscaledDeltaTime) yield return null;
+                Assert.That(star.Sensor.PoseActive, Is.False);
+                Assert.That(star.PoseFits, Is.False);
+                Assert.That(star.Calibration, Is.Zero, "No progress without a pose");
+                Assert.That(star.StillBarVisible, Is.False);
+                Assert.That(star.Shape.Hint, Does.Contain("seluruh badanmu"));
 
                 for (float t = 0; t < 12f && star.State != MotionGame.Phase.Play; t += Time.unscaledDeltaTime)
                 {
@@ -419,6 +446,9 @@ namespace FamilyAdventure.PlayTests
                 for (float t = 0; t < .7f; t += Time.unscaledDeltaTime) { RefreshPose(); yield return null; }
                 Assert.That(star.CameraAlpha, Is.LessThan(.05f), "Camera hides in play once pose is active");
                 Assert.That(star.Avatar.gameObject.activeInHierarchy, Is.True);
+                Assert.That(star.AvatarAlpha, Is.GreaterThan(.95f), "Character shown after mapping");
+                Assert.That(star.HudVisible, Is.True, "Timer and score shown in play");
+                Assert.That(star.PlayAreaVisible, Is.True, "Game pieces shown in play");
 
                 // Pose lost during play: the camera stays hidden and the 2D character keeps playing.
                 for (float t = 0; t < 2.5f; t += Time.unscaledDeltaTime) yield return null;

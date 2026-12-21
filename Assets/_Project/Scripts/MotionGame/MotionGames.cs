@@ -127,7 +127,7 @@ namespace FamilyAdventure.Presentation
     // Shared frame: background, calibration-only camera preview, 2D pose avatar, countdown, timer, star count and results.
     public abstract class MotionGame : MonoBehaviour
     {
-        public const float PlayTime = 60, CameraOpacity = .55f, CalibrationTime = 5, StillLimit = 6;
+        public const float PlayTime = 60, CameraOpacity = 1f, CalibrationTime = 5, StillLimit = 6;
         public const float PoseLostRevealDelay = 1.2f;
         // Where the child stands (normalized): body and head inside this box; arms reach out, feet below it.
         public static readonly Rect BodyZone = new Rect(.41f, .28f, .18f, .62f);
@@ -136,8 +136,16 @@ namespace FamilyAdventure.Presentation
         public float Calibration { get; private set; }
         // The game never starts on an empty view: the child must first be seen moving inside the guide.
         public bool Present { get; private set; }
+        // True while the live pose fits the mapping silhouette (always true without a pose model).
+        public bool PoseFits { get; private set; }
+        public bool StillBarVisible => guideBar != null && guideBar.gameObject.activeSelf;
         public const float PresenceMotion = 4;
-        RectTransform guide; Image guideFill;
+        RectTransform guide, guideBar; Image guideFill;
+        // Visible share of the (mirrored) camera picture: it fills the screen without stretching, cropping the
+        // overflow. Only the mapping screen shows the picture; gameplay keeps using camera uv as screen space.
+        Vector2 cameraView = Vector2.one;
+        // T-pose silhouette shown over the camera while mapping (null until built).
+        public CalibrationGuide Shape { get; private set; }
         public MotionSensor Sensor { get; private set; }
         public static bool UseAvatar3D = true;
         public PoseAvatar Avatar { get; private set; }
@@ -153,6 +161,18 @@ namespace FamilyAdventure.Presentation
         Text modelText;
         float clock, cueTime, poseLostTime;
         bool poseLostWarned;
+        CanvasGroup avatarGroup;
+        RectTransform hud;
+        public bool HudVisible => hud != null && hud.gameObject.activeSelf;
+        public bool PlayAreaVisible => area != null && area.gameObject.activeSelf;
+        // While mapping only the camera, the silhouette, its hint and the close button are on screen: the game's own
+        // pieces (line, lane and warning pads, timer, score) appear with the countdown.
+        void ShowGameLayer(bool show)
+        {
+            if (hud != null && hud.gameObject.activeSelf != show) hud.gameObject.SetActive(show);
+            if (area != null && area.gameObject.activeSelf != show) area.gameObject.SetActive(show);
+        }
+        public float AvatarAlpha => avatarGroup != null ? avatarGroup.alpha : 0f;
         Action finished;
         protected abstract string Instruction { get; }
         public void Begin(string background, string title, Action onFinished)
@@ -161,17 +181,23 @@ namespace FamilyAdventure.Presentation
             Sensor = gameObject.AddComponent<MotionSensor>();
             root = MotionUi.Canvas(transform, title, 45);
             var back = MotionUi.Picture(root, "Background", background); back.preserveAspect = false; back.raycastTarget = true; UiKit.Anchor(back.rectTransform, 0, 0, 1, 1);
-            // Full-screen mirrored camera picture: visible only during calibration, then it fades out so the
-            // 2D character stands alone over the game background.
+            // Full-screen mirrored camera picture, fully opaque while mapping (the child sees themself clearly), then
+            // it fades out together with the character fading in over the game background.
             preview = UiKit.Rect("Camera", root).gameObject.AddComponent<RawImage>(); UiKit.Anchor(preview.rectTransform, 0, 0, 1, 1);
             preview.uvRect = new Rect(1, 0, -1, 1); preview.raycastTarget = false; preview.color = Color.clear;
             Avatar = UseAvatar3D ? (PoseAvatar)PoseAvatar3D.Create(root) : PoseAvatar2D.Create(root);
+            // Hidden while mapping (the child sees the camera), faded in once mapping is done. It keeps tracking
+            // while hidden so the bone filter is calibrated and settled when it appears.
+            avatarGroup = Avatar.gameObject.AddComponent<CanvasGroup>();
+            avatarGroup.alpha = 0f; avatarGroup.blocksRaycasts = false; avatarGroup.interactable = false;
             area = UiKit.Rect("Play area", root); UiKit.Anchor(area, 0, 0, 1, 1);
-            var bar = UiKit.Rect("Timer", root); UiKit.Skinned(bar.gameObject, UiKit.Skin.Wood); UiKit.Anchor(bar, .3f, .925f, .7f, .975f);
+            // Timer and score only matter once the game runs: hidden while mapping.
+            hud = UiKit.Rect("Hud", root); UiKit.Anchor(hud, 0, 0, 1, 1);
+            var bar = UiKit.Rect("Timer", hud); UiKit.Skinned(bar.gameObject, UiKit.Skin.Wood); UiKit.Anchor(bar, .3f, .925f, .7f, .975f);
             timerFill = UiKit.Panel("Fill", bar, UiKit.Gold).GetComponent<Image>(); UiKit.Anchor(timerFill.rectTransform, 0, 0, 1, 1, 7);
-            var scorePlate = UiKit.Rect("Score plate", root); UiKit.Skinned(scorePlate.gameObject, UiKit.Skin.Wood); UiKit.Anchor(scorePlate, .012f, .885f, .17f, .975f);
-            var star = MotionUi.Picture(root, "Score star", "star"); UiKit.Anchor(star.rectTransform, .02f, .885f, .08f, .975f);
-            scoreText = Text(root, "0", 46, .085f, .885f, .165f, .975f); scoreText.alignment = TextAnchor.MiddleLeft;
+            var scorePlate = UiKit.Rect("Score plate", hud); UiKit.Skinned(scorePlate.gameObject, UiKit.Skin.Wood); UiKit.Anchor(scorePlate, .012f, .885f, .17f, .975f);
+            var star = MotionUi.Picture(hud, "Score star", "star"); UiKit.Anchor(star.rectTransform, .02f, .885f, .08f, .975f);
+            scoreText = Text(hud, "0", 46, .085f, .885f, .165f, .975f); scoreText.alignment = TextAnchor.MiddleLeft;
             cue = Text(root, Instruction, 34, .15f, .8f, .85f, .9f);
             countdown = Text(root, "3", 150, .3f, .3f, .7f, .7f);
             MotionUi.Close(root, Quit);
@@ -186,6 +212,20 @@ namespace FamilyAdventure.Presentation
             preview.texture = texture;
             if (texture != null && State == Phase.Calibrate) preview.color = new Color(1, 1, 1, CameraOpacity);
             else if (texture == null) preview.color = Color.clear;
+        }
+        // Pose/camera uv (mirrored) -> screen 0..1 of the cropped picture, and back.
+        public Vector2 CameraToScreen(Vector2 uv) => new Vector2((uv.x - (1 - cameraView.x) * .5f) / cameraView.x, (uv.y - (1 - cameraView.y) * .5f) / cameraView.y);
+        public Vector2 ScreenToCamera(Vector2 s) => new Vector2(s.x * cameraView.x + (1 - cameraView.x) * .5f, s.y * cameraView.y + (1 - cameraView.y) * .5f);
+        void FitCameraPicture()
+        {
+            var tex = preview.texture; var size = root.rect.size;
+            if (tex == null || tex.width < 16 || tex.height < 16 || size.x < 1 || size.y < 1) { cameraView = Vector2.one; }
+            else
+            {
+                float camera = (float)tex.width / tex.height, screen = size.x / size.y;
+                cameraView = camera > screen ? new Vector2(screen / camera, 1f) : new Vector2(1f, camera / screen);
+            }
+            preview.uvRect = new Rect(1 - (1 - cameraView.x) * .5f, (1 - cameraView.y) * .5f, -cameraView.x, cameraView.y);
         }
         protected Text Text(Transform parent, string value, int size, float x0, float y0, float x1, float y1)
         {
@@ -221,24 +261,15 @@ namespace FamilyAdventure.Presentation
                 bit.gameObject.AddComponent<MotionSpark>().velocity = new Vector2(Mathf.Cos(i * Mathf.PI / 4), Mathf.Sin(i * Mathf.PI / 4)) * 260;
             }
         }
-        // Standing guide: a body outline to stand in, with a bar that fills while the child keeps still.
+        // Mapping guide: a T-pose silhouette outline over the camera (outside dimmed), parts turning green when the
+        // pose fits, and a bar that fills while the child holds still. It sits under the texts so they stay bright.
         void BuildGuide()
         {
-            guide = UiKit.Rect("Calibration", root); UiKit.Anchor(guide, 0, 0, 1, 1);
-            var z = BodyZone; var line = new Color(1, 1, 1, .45f);
-            void Part(string name, float x0, float y0, float x1, float y1)
-            {
-                var r = UiKit.Panel(name, guide, new Color(.6f, 1, .7f, .07f)); r.anchorMin = new Vector2(x0, y0); r.anchorMax = new Vector2(x1, y1); r.offsetMin = r.offsetMax = Vector2.zero;
-                r.GetComponent<Image>().raycastTarget = false; var o = r.gameObject.AddComponent<Outline>(); o.effectColor = line; o.effectDistance = new Vector2(2, 2);
-            }
-            float cx = z.center.x;
-            Part("Head", cx - .035f, z.yMax - .15f, cx + .035f, z.yMax);
-            Part("Body", z.xMin + .03f, z.yMin + .12f, z.xMax - .03f, z.yMax - .16f);
-            Part("Left arm", z.xMin - .12f, z.yMax - .26f, z.xMin + .03f, z.yMax - .21f);
-            Part("Right arm", z.xMax - .03f, z.yMax - .26f, z.xMax + .12f, z.yMax - .21f);
-            Part("Left leg", cx - .06f, .08f, cx - .02f, z.yMin + .12f);
-            Part("Right leg", cx + .02f, .08f, cx + .06f, z.yMin + .12f);
+            Shape = new CalibrationGuide(root);
+            guide = Shape.Root;
+            guide.SetSiblingIndex(Avatar.transform.GetSiblingIndex() + 1);
             var bar = UiKit.Panel("Still bar", guide, new Color(1, 1, 1, .6f)); UiKit.Anchor(bar, .3f, .015f, .7f, .05f);
+            guideBar = bar; bar.gameObject.SetActive(false);
             guideFill = UiKit.Panel("Fill", bar, new Color(.4f, .9f, .5f)).GetComponent<Image>(); UiKit.Anchor(guideFill.rectTransform, 0, 0, 0, 1, 3);
         }
         void StartCalibration()
@@ -246,7 +277,8 @@ namespace FamilyAdventure.Presentation
             State = Phase.Calibrate; Calibration = 0; Present = false; guide.gameObject.SetActive(true); countdown.gameObject.SetActive(false);
             poseLostTime = 0; poseLostWarned = false;
             Avatar?.ResetTracking(); Avatar?.SetExpression(AvatarExpression.Normal, 0);
-            cue.text = "Berdiri di dalam garis sampai karakter mengikuti gerakmu!";
+            Shape?.Reset(); PoseFits = false; ShowGameLayer(false);
+            cue.text = "Berdiri di dalam garis dan rentangkan tangan seperti pesawat!";
             Sensor.Ignore = default;
         }
         protected abstract void Setup();
@@ -266,7 +298,7 @@ namespace FamilyAdventure.Presentation
             float dt = Time.unscaledDeltaTime;
             bool pose = Sensor.PoseActive;
             bool poseMode = Sensor.Model.HasValue;
-            // The 2D character is always the player on screen; the camera picture is only for calibration.
+            // The character is the player on screen after mapping; the camera picture is only for mapping.
             if (Avatar != null && !Avatar.gameObject.activeSelf) Avatar.gameObject.SetActive(true);
 
             modelText.text = poseMode ? PoseTracker.Label(Sensor.Model.Value) + (pose ? $"  {Sensor.Pose.milliseconds:0} ms" : "  mencari...") : (Sensor.HasCamera ? "Gerak kamera" : "Tanpa kamera");
@@ -278,22 +310,31 @@ namespace FamilyAdventure.Presentation
             }
             if (preview != null && preview.texture != null)
             {
+                FitCameraPicture();
                 float targetAlpha = State == Phase.Calibrate ? CameraOpacity : 0f;
                 preview.color = new Color(1, 1, 1, Mathf.MoveTowards(preview.color.a, targetAlpha, dt * 2f));
             }
+            ShowGameLayer(State != Phase.Calibrate);
+            if (avatarGroup != null)
+                avatarGroup.alpha = State == Phase.Calibrate ? 0f : Mathf.MoveTowards(avatarGroup.alpha, 1f, dt * 3f);
             if (Avatar != null && Avatar.gameObject.activeSelf) UpdateAvatar(dt);
             if (cueTime > 0 && (cueTime -= dt) <= 0) cue.text = State == Phase.Play ? Instruction : cue.text;
             if (State == Phase.Calibrate)
             {
                 // First the child steps into the guide (motion there); then any movement resets the timer and
                 // five still seconds start the game. Until both happen the game does not start.
+                // With a pose model the child must fit the T-pose silhouette; no pose found (sitting, too close, out
+                // of view) counts as not fitting. Only camera-motion mode (no model) keeps the old rule: be seen in
+                // the guide, then keep still.
+                bool poseCheck = poseMode;
+                PoseFits = !poseCheck || (Sensor.PoseActive ? Shape.Check(Sensor.Pose, CameraToScreen, dt) : Shape.NoPose(dt));
                 if (!Present)
                 {
                     var inside = new Rect(BodyZone.xMin - .12f, 0, BodyZone.width + .24f, 1);
                     if (Sensor.Total(inside) > PresenceMotion || Sensor.PoseActive) { Present = true; cue.text = "Bagus! Diam 5 detik untuk mulai!"; }
                     Calibration = 0;
                 }
-                else if (Sensor.Total() > StillLimit) Calibration = 0;
+                else if (!PoseFits || Sensor.Total() > StillLimit) Calibration = 0;
                 else
                 {
                     // Each new still stretch restarts the noise measurement of the 3D bone filter.
@@ -302,6 +343,12 @@ namespace FamilyAdventure.Presentation
                     if (Sensor.PoseActive) Avatar?.AddStillSample(Sensor.Pose, Sensor.PoseSeenAt);
                 }
                 guideFill.rectTransform.anchorMax = new Vector2(Mathf.Clamp01(Calibration / CalibrationTime), 1);
+                // The still bar only appears once the child is in place and the count is running.
+                bool counting = Calibration > 0;
+                if (guideBar.gameObject.activeSelf != counting) guideBar.gameObject.SetActive(counting);
+                if (Present && poseCheck)
+                    cue.text = !PoseFits ? Shape.Hint
+                        : Calibration > 0 ? $"Bagus! Tahan ya... {Mathf.CeilToInt(CalibrationTime - Calibration)}" : "Bagus! Sekarang diam ya!";
                 if (Present) Calibrating();
                 if (Calibration >= CalibrationTime)
                 {

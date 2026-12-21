@@ -112,3 +112,17 @@ Spesifikasi: `docs/motion/FamilyAdventure_MotionGame04_JumpAndDuck_GDD_Mechanics
 - **Tes:** `JumpDuckBody_RecognisesJumpAndDuck` (jitter, jinjit, ancang-ancang, squat ditahan, membungkuk),
   `OneEuroFilter_SmoothsStillAndFollowsFast`, `JumpDuckGame_RespondsToJumpAndDuck` (diam = meleset, gerak benar =
   berhasil untuk kedua jenis, lompat di bawah batu gantung = meleset).
+
+## Layar mapping (scanning)
+
+- Kamera tampil penuh tanpa transparansi dan tanpa ditarik (gambar memenuhi layar, kelebihannya dipotong;
+  `MotionGame.CameraToScreen`). Background, karakter, timer, skor dan elemen game baru muncul setelah mapping.
+- Siluet digambar dengan rasionya sendiri (proporsi anak: kepala besar, kaki pendek) dan diskalakan agar muat
+  di layar mana pun, puncak kepala di 80% tinggi layar supaya tidak tertutup teks petunjuk. Bar progres bawah
+  baru muncul saat hitungan diam berjalan.
+- Panduan = siluet anak pose T (`CalibrationGuide.cs`), hanya garis tepi putih dengan bayangan gelap, area di
+  luar siluet digelapkan 45%. Kepala, badan, kedua tangan dan kedua kaki berubah hijau saat sendi pose yang
+  cocok ada di dalamnya. Petunjuk satu per satu: berdiri di tengah → maju/mundur (panjang badan dibanding
+  template) → kaki belum kelihatan → geser ke dalam garis → "Rentangkan tangan seperti pesawat!".
+- Dengan pose aktif, hitungan diam 5 detik hanya berjalan saat semua bagian cocok. Tanpa model pose (gerak
+  kamera) aturan lama tetap berlaku.
