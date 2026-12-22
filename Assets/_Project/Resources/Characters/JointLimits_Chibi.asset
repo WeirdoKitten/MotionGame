@@ -13,7 +13,7 @@ MonoBehaviour:
   m_Name: JointLimits_Chibi
   m_EditorClassIdentifier: 
   minVisibility: 0.5
-  boneSmoothing: 30
+  boneSmoothing: 18
   elbowFlexMax: 135
   armRaiseMax: 140
   kneeFlexMax: 130

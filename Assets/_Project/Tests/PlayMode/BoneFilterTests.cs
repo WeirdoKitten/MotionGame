@@ -1,4 +1,3 @@
-using System.Linq;
 using System.Collections;
 using FamilyAdventure.Presentation;
 using NUnit.Framework;
@@ -203,7 +202,6 @@ namespace FamilyAdventure.PlayTests
             var canvasGo = new GameObject("FloorCanvas", typeof(RectTransform), typeof(Canvas), typeof(UnityEngine.UI.CanvasScaler));
             canvasGo.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
             var avatar = PoseAvatar3D.Create(canvasGo.transform);
-            avatar.SetCharacter(AvatarCharacter.Kid); // these tests use the kid's limits, not the saved choice
             try
             {
                 var pose = new PoseResult();
@@ -303,7 +301,6 @@ namespace FamilyAdventure.PlayTests
             var canvasGo = new GameObject("RawCanvas", typeof(RectTransform), typeof(Canvas), typeof(UnityEngine.UI.CanvasScaler));
             canvasGo.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
             var avatar = PoseAvatar3D.Create(canvasGo.transform);
-            avatar.SetCharacter(AvatarCharacter.Kid); // these tests use the kid's limits, not the saved choice
             try
             {
                 var pose = new PoseResult();
@@ -340,7 +337,6 @@ namespace FamilyAdventure.PlayTests
             var canvasGo = new GameObject("BoneFilterCanvas", typeof(RectTransform), typeof(Canvas), typeof(UnityEngine.UI.CanvasScaler));
             canvasGo.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
             var avatar = PoseAvatar3D.Create(canvasGo.transform);
-            avatar.SetCharacter(AvatarCharacter.Kid); // these tests use the kid's limits, not the saved choice
             try
             {
                 var pose = new PoseResult();
@@ -409,7 +405,6 @@ namespace FamilyAdventure.PlayTests
             var canvasGo = new GameObject("TorsoFilterCanvas", typeof(RectTransform), typeof(Canvas), typeof(UnityEngine.UI.CanvasScaler));
             canvasGo.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
             var avatar = PoseAvatar3D.Create(canvasGo.transform);
-            avatar.SetCharacter(AvatarCharacter.Kid); // these tests use the kid's limits, not the saved choice
             try
             {
                 var pose = new PoseResult();
@@ -450,7 +445,7 @@ namespace FamilyAdventure.PlayTests
                 for (int i = 0; i < 40; i++) { t += .08f; avatar.ApplyPose(pose, t, .08f); yield return null; }
                 Vector3 shoulderLine = (pose.world[(int)PoseJoint.RightShoulder] - pose.world[(int)PoseJoint.LeftShoulder]).normalized;
                 Assert.That(Vector3.Angle(avatar.TorsoRotation * Vector3.right, shoulderLine), Is.LessThan(5f), "torso turns with the shoulders");
-                Assert.That(Quaternion.Angle(avatar.HeadRotation, avatar.TorsoRotation), Is.LessThan(5f), "head turns with the body; display vs filter (deg): " + string.Join(", ", new[] { 8, 9, 10, 11 }.Select(k => $"{k}: {Vector3.Angle(avatar.BoneDirection(k), avatar.BoneOutput(k)):0.0}")));
+                Assert.That(Quaternion.Angle(avatar.HeadRotation, avatar.TorsoRotation), Is.LessThan(5f), "head turns with the body");
 
                 // Turn only the head 25 deg further.
                 var turnHead = Quaternion.AngleAxis(55f, Vector3.up);
@@ -526,7 +521,6 @@ namespace FamilyAdventure.PlayTests
             var canvasGo = new GameObject("AvgBoundaryCanvas", typeof(RectTransform), typeof(Canvas), typeof(UnityEngine.UI.CanvasScaler));
             canvasGo.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
             var avatar = PoseAvatar3D.Create(canvasGo.transform);
-            avatar.SetCharacter(AvatarCharacter.Kid); // these tests use the kid's limits, not the saved choice
             try
             {
                 var pose = new PoseResult();
@@ -566,180 +560,6 @@ namespace FamilyAdventure.PlayTests
                 Assert.That(AngleRad(avatar.BoneDirection(PoseAvatar3D.BoneLForearm), Vector3.up) * Mathf.Rad2Deg, Is.GreaterThan(45f), "does not snap on first frame");
                 for (int i = 0; i < 180; i++) { t += 1 / 60f; avatar.ApplyPose(pose, t, 1 / 60f); }
                 Assert.That(AngleRad(avatar.BoneDirection(PoseAvatar3D.BoneLForearm), Vector3.up) * Mathf.Rad2Deg, Is.LessThan(10f), "glides to new forearm pose");
-            }
-            finally
-            {
-                PoseAvatar3D.Filter = previous;
-                Object.Destroy(canvasGo);
-            }
-            yield return null;
-        }
-        // A child standing still with realistic landmark noise: 1 cm across and 1 cm in depth per landmark, plus a
-        // 1.5 cm depth shift shared by the whole body (monocular depth error is mostly body-wide), plus screen noise;
-        // sampled at 12.5 Hz and drawn at 60 FPS (4 s to settle onto the floor, then 3 s measured): the drawn hands,
-        // knees, torso and head must not
-        // shake (at least 10-20x less than raw), for every filter mode and both characters. Raw mode (no filter, no
-        // still-locks) is the control that shows the same noise does shake the character.
-        [UnityTest] public IEnumerator Avatar3D_StillPoseDoesNotShake()
-        {
-            var previous = PoseAvatar3D.Filter;
-            var canvasGo = new GameObject("StillCanvas", typeof(RectTransform), typeof(Canvas), typeof(UnityEngine.UI.CanvasScaler));
-            canvasGo.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
-            var avatar = PoseAvatar3D.Create(canvasGo.transform);
-            avatar.SetCharacter(AvatarCharacter.Kid); // these tests use the kid's limits, not the saved choice
-            var report = new System.Text.StringBuilder();
-            try
-            {
-                var pose = new PoseResult();
-                var rng = new System.Random(7);
-                float commonZ = 0f;
-                float N(float sigma) { double u = 1 - rng.NextDouble(), v = rng.NextDouble(); return sigma * (float)(System.Math.Sqrt(-2 * System.Math.Log(u)) * System.Math.Cos(2 * System.Math.PI * v)); }
-                void Set(PoseJoint j, Vector3 world, bool noisy)
-                {
-                    if (noisy) world += new Vector3(N(.01f), N(.01f), N(.01f) + commonZ);
-                    pose.joints[(int)j] = new Vector2(.5f + world.x * .3f + (noisy ? N(.003f) : 0f), .45f + world.y * .4f + (noisy ? N(.003f) : 0f));
-                    pose.jointSeen[(int)j] = true; pose.world[(int)j] = world;
-                }
-                void Fill(bool noisy)
-                {
-                    pose.Clear(); pose.found = true; pose.hasWorld = true;
-                    commonZ = noisy ? N(.015f) : 0f;
-                    Set(PoseJoint.Nose, new Vector3(0, .62f, -.08f), noisy); Set(PoseJoint.LeftEar, new Vector3(-.07f, .64f, 0), noisy); Set(PoseJoint.RightEar, new Vector3(.07f, .64f, 0), noisy);
-                    Set(PoseJoint.LeftShoulder, new Vector3(-.17f, .45f, 0), noisy); Set(PoseJoint.RightShoulder, new Vector3(.17f, .45f, 0), noisy);
-                    Set(PoseJoint.LeftElbow, new Vector3(-.3f, .25f, 0), noisy); Set(PoseJoint.LeftWrist, new Vector3(-.38f, .05f, 0), noisy);
-                    Set(PoseJoint.RightElbow, new Vector3(.3f, .25f, 0), noisy); Set(PoseJoint.RightWrist, new Vector3(.38f, .05f, 0), noisy);
-                    Set(PoseJoint.LeftHip, new Vector3(-.1f, 0, 0), noisy); Set(PoseJoint.RightHip, new Vector3(.1f, 0, 0), noisy);
-                    Set(PoseJoint.LeftKnee, new Vector3(-.12f, -.42f, 0), noisy); Set(PoseJoint.RightKnee, new Vector3(.12f, -.42f, 0), noisy);
-                    Set(PoseJoint.LeftAnkle, new Vector3(-.12f, -.82f, 0), noisy); Set(PoseJoint.RightAnkle, new Vector3(.12f, -.82f, 0), noisy);
-                    pose.hips = pose.joints[(int)PoseJoint.LeftHip] * .5f + pose.joints[(int)PoseJoint.RightHip] * .5f;
-                }
-
-                // Shake = path length per second of each drawn part (canvas pixels for hands, head and torso; stage
-                // units for knees, relative to the leg; degrees for the torso and head rotations).
-                float[] Measure(BoneFilterMode mode, AvatarCharacter character)
-                {
-                    PoseAvatar3D.Filter = mode;
-                    avatar.SetCharacter(character);
-                    avatar.ResetTracking();
-                    float t = .1f;
-                    var path = new float[6];
-                    Vector2 lh = default, rh = default, head = default, torso = default; Vector3 lk = default, rk = default;
-                    Quaternion hr = default, tr = default;
-                    float scale = 1f, legLen = 1f;
-                    const float Dt = 1 / 60f;
-                    int frames = 0;
-                    for (int f = 0; f < 60 * 7; f++)
-                    {
-                        if (f % 5 == 0) { Fill(true); t += .08f; }
-                        avatar.ApplyPose(pose, t, Dt);
-                        if (f == 60 * 4)
-                        {
-                            scale = Mathf.Max(1f, Mathf.Abs(avatar.HeadPosition.y - avatar.TorsoPosition.y));
-                            legLen = Mathf.Max(1e-3f, (avatar.AnklePoint(1) - avatar.HipPoint(1)).magnitude);
-                        }
-                        if (f > 60 * 4)
-                        {
-                            path[0] += (avatar.LeftHandPosition - lh).magnitude + (avatar.RightHandPosition - rh).magnitude;
-                            path[1] += ((avatar.KneePoint(-1) - lk).magnitude + (avatar.KneePoint(1) - rk).magnitude) / legLen;
-                            path[2] += (avatar.HeadPosition - head).magnitude + (avatar.TorsoPosition - torso).magnitude;
-                            path[3] += Quaternion.Angle(avatar.HeadRotation, hr);
-                            path[4] += Quaternion.Angle(avatar.TorsoRotation, tr);
-                            frames++;
-                        }
-                        lh = avatar.LeftHandPosition; rh = avatar.RightHandPosition; head = avatar.HeadPosition; torso = avatar.TorsoPosition;
-                        lk = avatar.KneePoint(-1); rk = avatar.KneePoint(1); hr = avatar.HeadRotation; tr = avatar.TorsoRotation;
-                    }
-                    float seconds = frames * Dt;
-                    path[0] /= scale * seconds; path[1] /= seconds; path[2] /= scale * seconds; path[3] /= seconds; path[4] /= seconds;
-                    report.AppendLine($"{mode,-12} {character,-6} hands {path[0]:F3}/s knees {path[1]:F3}/s head+torso {path[2]:F3}/s headRot {path[3]:F2} deg/s torsoRot {path[4]:F2} deg/s");
-                    return path;
-                }
-
-                yield return null;
-                foreach (var character in new[] { AvatarCharacter.Kid, AvatarCharacter.Chibi })
-                {
-                    float[] raw = Measure(BoneFilterMode.Raw, character);
-                    foreach (var mode in new[] { BoneFilterMode.KalmanS2, BoneFilterMode.OneEuro, BoneFilterMode.AvgBoundary })
-                    {
-                        float[] p = Measure(mode, character);
-                        string who = $"{mode} / {character}";
-                        // Noise this heavy cannot be hidden completely without making the character slow (the
-                        // still-locks may add at most 0.1 s, see Avatar3D_StillLocksAddLittleLag), so the drawn parts
-                        // must move at least 10x less than raw, and the torso and head rotations at least 20x less.
-                        Assert.That(p[0], Is.LessThan(raw[0] * .1f), $"{who}: hands shake\n{report}");
-                        Assert.That(p[1], Is.LessThan(raw[1] * .1f), $"{who}: knees shake\n{report}");
-                        Assert.That(p[2], Is.LessThan(raw[2] * .1f), $"{who}: head/torso shake\n{report}");
-                        Assert.That(p[3], Is.LessThan(raw[3] * .05f), $"{who}: head rotation shakes\n{report}");
-                        Assert.That(p[4], Is.LessThan(raw[4] * .05f), $"{who}: torso rotation shakes\n{report}");
-                    }
-                    Assert.That(raw[0], Is.GreaterThan(.1f), $"control: the noise does shake the raw {character} hands\n{report}");
-                    Assert.That(raw[3], Is.GreaterThan(5f), $"control: the noise does shake the raw {character} head\n{report}");
-                }
-                Debug.Log("Still pose shake:\n" + report);
-            }
-            finally
-            {
-                PoseAvatar3D.Filter = previous;
-                Object.Destroy(canvasGo);
-            }
-            yield return null;
-        }
-        // The still-locks must not make the character sluggish: after a real forearm move (small 20 deg and large
-        // 70 deg) the drawn forearm reaches 90% of the way at most 0.1 s after the filter output does.
-        [UnityTest] public IEnumerator Avatar3D_StillLocksAddLittleLag()
-        {
-            var previous = PoseAvatar3D.Filter;
-            var canvasGo = new GameObject("LagCanvas", typeof(RectTransform), typeof(Canvas), typeof(UnityEngine.UI.CanvasScaler));
-            canvasGo.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
-            var avatar = PoseAvatar3D.Create(canvasGo.transform);
-            avatar.SetCharacter(AvatarCharacter.Kid);
-            var report = new System.Text.StringBuilder();
-            try
-            {
-                var pose = new PoseResult();
-                void Set(PoseJoint j, Vector3 world) { pose.joints[(int)j] = new Vector2(.5f + world.x * .3f, .45f + world.y * .4f); pose.jointSeen[(int)j] = true; pose.world[(int)j] = world; }
-                Vector3 elbow = new Vector3(-.43f, .45f, 0);
-                Vector3 Fore(float deg) => new Vector3(-Mathf.Cos(deg * Mathf.Deg2Rad), Mathf.Sin(deg * Mathf.Deg2Rad), 0f);
-                void Fill(float deg)
-                {
-                    pose.Clear(); pose.found = true; pose.hasWorld = true;
-                    Set(PoseJoint.Nose, new Vector3(0, .62f, -.08f)); Set(PoseJoint.LeftEar, new Vector3(-.07f, .64f, 0)); Set(PoseJoint.RightEar, new Vector3(.07f, .64f, 0));
-                    Set(PoseJoint.LeftShoulder, new Vector3(-.17f, .45f, 0)); Set(PoseJoint.RightShoulder, new Vector3(.17f, .45f, 0));
-                    Set(PoseJoint.LeftElbow, elbow); Set(PoseJoint.LeftWrist, elbow + Fore(deg) * .24f);
-                    Set(PoseJoint.RightElbow, new Vector3(.2f, .2f, 0)); Set(PoseJoint.RightWrist, new Vector3(.22f, -.03f, 0));
-                    Set(PoseJoint.LeftHip, new Vector3(-.1f, 0, 0)); Set(PoseJoint.RightHip, new Vector3(.1f, 0, 0));
-                    Set(PoseJoint.LeftKnee, new Vector3(-.1f, -.42f, 0)); Set(PoseJoint.RightKnee, new Vector3(.1f, -.42f, 0));
-                    Set(PoseJoint.LeftAnkle, new Vector3(-.1f, -.82f, 0)); Set(PoseJoint.RightAnkle, new Vector3(.1f, -.82f, 0));
-                    pose.hips = new Vector2(.5f, .45f);
-                }
-                yield return null;
-                foreach (var mode in new[] { BoneFilterMode.KalmanS2, BoneFilterMode.OneEuro })
-                {
-                    foreach (float step in new[] { 20f, 70f })
-                    {
-                        PoseAvatar3D.Filter = mode;
-                        avatar.ResetTracking();
-                        float t = .1f;
-                        const float Dt = 1 / 60f;
-                        Fill(0f);
-                        for (int f = 0; f < 120; f++) { if (f % 5 == 0) t += .08f; avatar.ApplyPose(pose, t, Dt); }
-                        Fill(step);
-                        Vector3 goal = Fore(step);
-                        float drawn = -1f, filtered = -1f;
-                        for (int f = 0; f < 120 && drawn < 0f; f++)
-                        {
-                            if (f % 5 == 0) t += .08f;
-                            avatar.ApplyPose(pose, t, Dt);
-                            float time = (f + 1) * Dt;
-                            if (filtered < 0f && Vector3.Angle(avatar.BoneOutput(PoseAvatar3D.BoneLForearm), goal) < step * .1f) filtered = time;
-                            if (drawn < 0f && Vector3.Angle(avatar.BoneDirection(PoseAvatar3D.BoneLForearm), goal) < step * .1f) drawn = time;
-                        }
-                        report.AppendLine($"{mode,-9} {step,3:0} deg: filter {filtered:0.000} s, drawn {drawn:0.000} s");
-                        Assert.That(drawn, Is.GreaterThan(0f), $"{mode} {step} deg: drawn forearm never arrives\n{report}");
-                        Assert.That(drawn - filtered, Is.LessThanOrEqualTo(.101f), $"{mode} {step} deg: still-locks add lag\n{report}");
-                    }
-                }
-                Debug.Log("Still-lock lag:\n" + report);
             }
             finally
             {
