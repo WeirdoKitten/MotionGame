@@ -113,18 +113,25 @@ namespace FamilyAdventure.Presentation
         // `boundary`; it moves only after staying outside for `hold` seconds, or at once when it is 3x outside,
         // and then glides there (time constant `glide`) instead of jumping. Used for the body root and elbows
         // (elbows relative to their shoulder). Off in the "no filter" mode so that mode shows raw tracking.
+        // A glide also ends once the target has settled (a short and a slow mean of it agree and the held point is
+        // near the short mean): with noise the sample itself rarely comes within a quarter boundary, which kept the
+        // glide going for good and let the body follow the noise (it slowly sank).
+        const float FastMeanTime = .08f, SlowMeanTime = .4f, SettleShare = .5f;
         struct StillLock
         {
-            bool has, gliding; float outside; Vector3 held;
+            bool has, gliding; float outside; Vector3 held, fast, slow;
             public Vector3 Step(Vector3 x, float boundary, float hold, float glide, float dt)
             {
-                if (!has) { has = true; held = x; return x; }
+                if (!has) { has = true; held = fast = slow = x; return x; }
+                fast = Vector3.Lerp(fast, x, 1f - Mathf.Exp(-dt / FastMeanTime));
+                slow = Vector3.Lerp(slow, x, 1f - Mathf.Exp(-dt / SlowMeanTime));
                 float off = (x - held).magnitude;
                 if (gliding || off > boundary * 3f)
                 {
                     gliding = true; outside = 0f;
                     held = Vector3.Lerp(held, x, 1f - Mathf.Exp(-dt / glide));
-                    if ((x - held).magnitude < boundary * .25f) gliding = false;
+                    bool settled = (fast - held).magnitude < boundary * SettleShare && (fast - slow).magnitude < boundary * SettleShare;
+                    if ((x - held).magnitude < boundary * .25f || settled) gliding = false;
                 }
                 else if (off > boundary) { outside += dt; if (outside >= hold) gliding = true; }
                 else outside = 0f;

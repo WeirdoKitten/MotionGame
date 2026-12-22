@@ -52,7 +52,8 @@ Spesifikasi sumber: `docs/motion/` (GDD Star Catch, Follow the Line, Avoid the R
     kerangka, badan dan kepala mengikuti frame kerangka (dibagi ke Hips/Spine/Chest/Neck), kaki datar di lantai.
     Skala diatur supaya **tinggi** chibi (pergelangan kaki sampai ujung rambut) = tinggi kerangka, jadi kepala besarnya
     tidak keluar dari atas gambar; pinggul chibi diturunkan sesuai kakinya yang lebih pendek supaya kaki tumpu tetap
-    di lantai. Proporsi chibi tidak melar. Lengan dijaga tidak terpelintir (sisi depan lengan menghadap depan badan),
+    di lantai. Titik tumpu dibaurkan menurut tinggi kedua pergelangan (sama tinggi = masing-masing 50%), bukan
+    "pergelangan terendah" yang bisa berganti kiri-kanan karena noise dan menggeser pinggul. Proporsi chibi tidak melar. Lengan dijaga tidak terpelintir (sisi depan lengan menghadap depan badan),
     dan tulang bahu ikut terangkat sampai 30° saat lengan naik di atas 60°, karena lengan baju di model ini sebagian
     juga terikat ke dada (bobot tulang bahu hampir 0), jadi lengan baju terlipat kalau hanya lengan atas yang berputar.
     Sisa lipatan kecil di ketiak adalah bobot skinning model: perbaiki di Blender (lengan baju penuh ke UpperArm,
@@ -92,6 +93,8 @@ Spesifikasi sumber: `docs/motion/` (GDD Star Catch, Follow the Line, Avoid the R
 - **Kunci diam (still-lock)** untuk pangkal badan (pinggul) dan siku (relatif ke bahu, panjang lengan atas tetap):
   titik ditahan selama posisi asli masih di dalam batas (pinggul 0,04, siku 0,045 panjang badan); baru bergerak kalau
   keluar batas ≥ 0,15 / 0,1 detik, atau langsung kalau keluar > 3× batas, lalu meluncur halus (0,06 / 0,05 detik).
+  Luncuran juga berhenti begitu target sudah tenang (rata-rata pendek 0,08 detik dan panjang 0,4 detik sama-sama dekat,
+  < 50% batas); tanpa ini noise bisa membuat luncuran tidak pernah berhenti dan badan pelan-pelan tenggelam.
   Tangan tidak dikunci supaya tetap cepat menangkap. Kunci ini hanya tampilan: arah tulang yang direkam CSV dan dipakai
   eksperimen tidak berubah. Mode **Tanpa filter** mematikan semua kunci ini supaya benar-benar mentah.
 - **Anak dekat ke kamera**: pinggul di tepi bawah gambar hanya tebakan model, jadi tidak dipercaya. Badan digantung dari

@@ -202,6 +202,7 @@ namespace FamilyAdventure.PlayTests
             var canvasGo = new GameObject("FloorCanvas", typeof(RectTransform), typeof(Canvas), typeof(UnityEngine.UI.CanvasScaler));
             canvasGo.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
             var avatar = PoseAvatar3D.Create(canvasGo.transform);
+            avatar.SetCharacter(AvatarCharacter.Kid); // these tests use the kid's limits, not the saved choice
             try
             {
                 var pose = new PoseResult();
@@ -301,6 +302,7 @@ namespace FamilyAdventure.PlayTests
             var canvasGo = new GameObject("RawCanvas", typeof(RectTransform), typeof(Canvas), typeof(UnityEngine.UI.CanvasScaler));
             canvasGo.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
             var avatar = PoseAvatar3D.Create(canvasGo.transform);
+            avatar.SetCharacter(AvatarCharacter.Kid); // these tests use the kid's limits, not the saved choice
             try
             {
                 var pose = new PoseResult();
@@ -337,6 +339,7 @@ namespace FamilyAdventure.PlayTests
             var canvasGo = new GameObject("BoneFilterCanvas", typeof(RectTransform), typeof(Canvas), typeof(UnityEngine.UI.CanvasScaler));
             canvasGo.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
             var avatar = PoseAvatar3D.Create(canvasGo.transform);
+            avatar.SetCharacter(AvatarCharacter.Kid); // these tests use the kid's limits, not the saved choice
             try
             {
                 var pose = new PoseResult();
@@ -405,6 +408,7 @@ namespace FamilyAdventure.PlayTests
             var canvasGo = new GameObject("TorsoFilterCanvas", typeof(RectTransform), typeof(Canvas), typeof(UnityEngine.UI.CanvasScaler));
             canvasGo.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
             var avatar = PoseAvatar3D.Create(canvasGo.transform);
+            avatar.SetCharacter(AvatarCharacter.Kid); // these tests use the kid's limits, not the saved choice
             try
             {
                 var pose = new PoseResult();
@@ -521,6 +525,7 @@ namespace FamilyAdventure.PlayTests
             var canvasGo = new GameObject("AvgBoundaryCanvas", typeof(RectTransform), typeof(Canvas), typeof(UnityEngine.UI.CanvasScaler));
             canvasGo.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
             var avatar = PoseAvatar3D.Create(canvasGo.transform);
+            avatar.SetCharacter(AvatarCharacter.Kid); // these tests use the kid's limits, not the saved choice
             try
             {
                 var pose = new PoseResult();

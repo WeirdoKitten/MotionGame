@@ -250,12 +250,15 @@ namespace FamilyAdventure.Presentation
             Transform stage = Root.parent;
             // The chibi is as tall as the skeleton (feet to the top of the head), so its big head stays where the
             // skeleton's head is instead of rising off the top of the picture. Its legs are then shorter than the
-            // skeleton's: the hips go down so the supporting foot (the lower ankle) still lands where the
+            // skeleton's: the hips go down so the supporting foot (mostly the lower ankle) still lands where the
             // skeleton's foot is, on the floor.
             Scale = restHeight > 1e-4f && p.figureHeight > 0f ? p.figureHeight / restHeight : p.legLength / restLegLength;
             Scale = Mathf.Clamp(Scale, .01f, 1000f);
             float legRatio = p.legLength > 1e-5f ? restLegLength * Scale / p.legLength : 1f;
-            Vector3 support = p.la.y <= p.ra.y ? p.la : p.ra;
+            // Support point: a soft blend toward the lower ankle (both ankles count half when level), so ankle noise
+            // does not flip the support from one foot to the other and shift the hips sideways.
+            float leftShare = Mathf.Clamp01(.5f + (p.ra.y - p.la.y) / Mathf.Max(1e-4f, .08f * p.legLength));
+            Vector3 support = Vector3.Lerp(p.ra, p.la, leftShare);
             Vector3 hips = support + (p.hipMid - support) * legRatio;
             Root.localRotation = Face;
             Root.localScale = Vector3.one * Scale;
