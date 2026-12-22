@@ -52,7 +52,7 @@ namespace FamilyAdventure.Presentation
             {
                 // Big head, short arms: limits from CH_ChibiBoy joint_limits.json, so poses never break or clip
                 // the head (arm raise 140 keeps the hands out of the cheeks and hair).
-                p.boneSmoothing = 18f;
+                p.boneSmoothing = 30f;
                 p.elbowFlexMax = 135f; p.armRaiseMax = 140f;
                 p.kneeFlexMax = 130f; p.hipFlexMax = 105f;
                 p.headPitch = 20f; p.headYaw = 40f; p.headRoll = 18f;

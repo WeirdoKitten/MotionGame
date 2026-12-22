@@ -76,7 +76,7 @@ namespace FamilyAdventure.Presentation
         readonly float[] limbUnseenAge = new float[4];
 
         float lastPoseTime = -1f;
-        float bodyScale = 1.05f;
+        float bodyScale = 1.05f, scaleSmooth;
         float bodyScalePx = 150f;
         bool hasDisplay;
         bool hasLivePose;
@@ -113,11 +113,12 @@ namespace FamilyAdventure.Presentation
         // `boundary`; it moves only after staying outside for `hold` seconds, or at once when it is 3x outside,
         // and then glides there (time constant `glide`) instead of jumping. Used for the body root and elbows
         // (elbows relative to their shoulder). Off in the "no filter" mode so that mode shows raw tracking.
-        // The target is read through a short mean (one pose interval) so single noisy samples neither start nor
-        // prolong a glide; the glide heads for that mean and stops once it has caught up and the short mean agrees
-        // with a slow one (the target has settled). A slow, steady move therefore glides continuously, and a still
-        // target with noise stays held. Leaving by 3x the boundary starts the glide at once (fast moves).
-        const float FastMeanTime = .08f, SlowMeanTime = .4f, SettleShare = .3f;
+        // The boundary-and-hold test and the 2x jump test read the target through a short mean (one pose interval),
+        // so single noisy samples do not start a glide while a real, one-way move still crosses quickly. The glide follows the target itself (no added lag) and stops once the held
+        // value is near the short mean and the short mean agrees with a slow one (the target has settled), so noise
+        // cannot keep it gliding and a slow, steady move glides continuously. Leaving by 2x the boundary starts the
+        // glide at once (real moves are followed without waiting).
+        const float FastMeanTime = .08f, SlowMeanTime = .4f, SettleShare = .5f, JumpShare = 2f;
         struct StillLock
         {
             bool has, gliding; float outside; Vector3 held, fast, slow;
@@ -127,10 +128,10 @@ namespace FamilyAdventure.Presentation
                 fast = Vector3.Lerp(fast, x, 1f - Mathf.Exp(-dt / FastMeanTime));
                 slow = Vector3.Lerp(slow, x, 1f - Mathf.Exp(-dt / SlowMeanTime));
                 float off = (fast - held).magnitude;
-                if (gliding || (x - held).magnitude > boundary * 3f)
+                if (gliding || off > boundary * JumpShare)
                 {
                     gliding = true; outside = 0f;
-                    held = Vector3.Lerp(held, fast, 1f - Mathf.Exp(-dt / glide));
+                    held = Vector3.Lerp(held, x, 1f - Mathf.Exp(-dt / glide));
                     if ((fast - held).magnitude < boundary * SettleShare && (fast - slow).magnitude < boundary * SettleShare) gliding = false;
                 }
                 else if (off > boundary) { outside += dt; if (outside >= hold) gliding = true; }
@@ -144,16 +145,18 @@ namespace FamilyAdventure.Presentation
         struct DirLock
         {
             bool has, gliding; float outside; Vector3 held, fast, slow;
-            public Vector3 Step(Vector3 d, float boundaryDeg, float hold, float glide, float dt)
+            // toMean: glide to the short mean instead of the current sample, so a glide cannot land on a noise extreme
+            // (used for the noisy head bones; costs a little lag).
+            public Vector3 Step(Vector3 d, float boundaryDeg, float hold, float glide, float dt, bool toMean = false)
             {
                 if (!has) { has = true; held = fast = slow = d; return d; }
                 fast = Vector3.Slerp(fast, d, 1f - Mathf.Exp(-dt / FastMeanTime)).normalized;
                 slow = Vector3.Slerp(slow, d, 1f - Mathf.Exp(-dt / SlowMeanTime)).normalized;
                 float off = Vector3.Angle(held, fast);
-                if (gliding || Vector3.Angle(held, d) > boundaryDeg * 3f)
+                if (gliding || off > boundaryDeg * JumpShare)
                 {
                     gliding = true; outside = 0f;
-                    held = Vector3.Slerp(held, fast, 1f - Mathf.Exp(-dt / glide)).normalized;
+                    held = Vector3.Slerp(held, toMean ? fast : d, 1f - Mathf.Exp(-dt / glide)).normalized;
                     if (Vector3.Angle(held, fast) < boundaryDeg * SettleShare && Vector3.Angle(fast, slow) < boundaryDeg * SettleShare) gliding = false;
                 }
                 else if (off > boundaryDeg) { outside += dt; if (outside >= hold) gliding = true; }
@@ -167,22 +170,28 @@ namespace FamilyAdventure.Presentation
         // every joint is built from these directions). The boundary follows the bone's angular sensitivity
         // dθ ≈ dp / L: a fixed position boundary BoneLockDist (metres) turned into an angle by the bone length, so
         // short bones (neck, ear line) get a wider angle. Off in Raw. The research CSV records boneOut, before this.
-        const float BoneLockDist = .03f, BoneLockMinDeg = 3f, BoneLockMaxDeg = 10f, BoneLockHold = .2f, BoneLockGlide = .06f;
+        const float BoneLockDist = .04f, BoneLockMinDeg = 3f, BoneLockMaxDeg = 16f, BoneLockHold = .05f, BoneLockGlide = .03f;
+        // Head bones (neck, ear line) are the shortest and noisiest, and the head is not used to catch anything:
+        // they may wait longer, hold a wider angle and glide to the short mean; the limbs stay quick.
+        const float HeadLockMaxDeg = 20f, HeadLockHold = .15f;
+        static bool IsHeadBone(int b) => b == BoneNeck || b == BoneEarLine;
+        static float BoneLockHoldFor(int b) => IsHeadBone(b) ? HeadLockHold : BoneLockHold;
         static readonly float[] BoneLengthGuess = { .26f, .24f, .26f, .24f, .40f, .38f, .40f, .38f, .50f, .34f, .18f, .14f };
         readonly DirLock[] boneLock = new DirLock[BoneCount];
+        readonly Vector3[] boneSmooth = new Vector3[BoneCount];
         float BoneLockDeg(int b)
         {
             float len = boneNoise[b] != null && boneNoise[b].Calibrated ? boneNoise[b].Length : BoneLengthGuess[b];
-            return Mathf.Clamp(Mathf.Atan2(BoneLockDist, Mathf.Max(.05f, len)) * Mathf.Rad2Deg, BoneLockMinDeg, BoneLockMaxDeg);
+            return Mathf.Clamp(Mathf.Atan2(BoneLockDist, Mathf.Max(.05f, len)) * Mathf.Rad2Deg, BoneLockMinDeg, IsHeadBone(b) ? HeadLockMaxDeg : BoneLockMaxDeg);
         }
         // Palm normals are the noisiest direction (three close hand points): a wide still-lock.
         const float PalmLockDeg = 12f, PalmLockHold = .15f, PalmLockGlide = .08f;
         readonly DirLock[] palmLock = new DirLock[2];
         readonly Vector3[] palmShown = new Vector3[2];
-        const float RootBoundary = .04f, RootHold = .15f, RootGlide = .06f;
+        const float RootBoundary = .05f, RootHold = .15f, RootGlide = .05f;
         const float ElbowBoundary = .045f, ElbowHold = .1f, ElbowGlide = .05f;
         StillLock rootLock, elbowLockL, elbowLockR, scaleLock;
-        const float ScaleBoundary = .04f, ScaleHold = .3f, ScaleGlide = .15f;
+        const float ScaleBoundary = .06f, ScaleHold = .3f, ScaleGlide = .15f;
         float refScale;
         /// <summary>Distance to the camera relative to the first tracked frame (1 = same, 2 = twice as far), from
         /// the foreshortening-corrected body size. A monocular estimate: good for "closer / farther", not metres.</summary>
@@ -633,7 +642,7 @@ namespace FamilyAdventure.Presentation
             hasPalm[0] = hasPalm[1] = hasFootYaw[0] = hasFootYaw[1] = false;
             bonesActive = false; lastBoneTime = -1f;
             hasFloor = false; groundShift = 0f; hipTrust = 1f;
-            rootLock.Reset(); elbowLockL.Reset(); elbowLockR.Reset(); scaleLock.Reset(); refScale = 0f;
+            rootLock.Reset(); elbowLockL.Reset(); elbowLockR.Reset(); scaleLock.Reset(); refScale = 0f; scaleSmooth = 0f;
             for (int b = 0; b < BoneCount; b++) boneLock[b].Reset();
             palmLock[0].Reset(); palmLock[1].Reset();
             for (int e = 0; e < boneEuro.Length; e++) boneEuro[e]?.Reset();
@@ -785,11 +794,14 @@ namespace FamilyAdventure.Presentation
                 if (!BoneLive(b)) continue;
                 Vector3 target = boneOut[b];
                 // No extra display smoothing in Raw (shows jitter) or AvgBoundary (already glides smoothly).
-                boneDisplay[b] = snap || Filter == BoneFilterMode.Raw || avgMode || boneDisplay[b].sqrMagnitude < .5f ? target : Vector3.Slerp(boneDisplay[b], target, alpha).normalized;
+                // The display slerp keeps its own state (boneSmooth): feeding it from the locked value would hand
+                // the lock only a fraction of each move and widen its boundary several times (sluggish arms).
+                boneSmooth[b] = snap || Filter == BoneFilterMode.Raw || avgMode || boneSmooth[b].sqrMagnitude < .5f ? target : Vector3.Slerp(boneSmooth[b], target, alpha).normalized;
+                boneDisplay[b] = boneSmooth[b];
                 if (!StillLocks || snap) boneLock[b].Reset();
                 if (!StillLocks) continue;
                 Quaternion parent = k < 2 ? Quaternion.identity : lockTorso;
-                Vector3 held = boneLock[b].Step(Quaternion.Inverse(parent) * boneDisplay[b], BoneLockDeg(b), BoneLockHold, BoneLockGlide, dt);
+                Vector3 held = boneLock[b].Step(Quaternion.Inverse(parent) * boneDisplay[b], BoneLockDeg(b), BoneLockHoldFor(b), BoneLockGlide, dt, IsHeadBone(b));
                 boneDisplay[b] = (parent * held).normalized;
             }
             for (int b = 0; b < BoneCount; b++) if (!BoneLive(b)) boneLock[b].Reset();
@@ -1280,7 +1292,7 @@ namespace FamilyAdventure.Presentation
             // Body size on screen = distance to the camera. A segment that tilts toward or away from the camera looks
             // shorter on screen (foreshortening), which made the character shrink when the child bent or turned.
             // The 3D bone direction says how much of it lies in the picture plane: divide that back out.
-            float rawScale = bodyScale;
+            float rawScale = scaleSmooth > 0f ? scaleSmooth : bodyScale;
             if ((hasLS || hasRS) && hipsTrusted)
                 rawScale = Vector2.Distance(new Vector2(rawShoulderMid.x, rawShoulderMid.y), new Vector2(hipMid.x, hipMid.y))
                     / InPlane(BoneTorsoUp, .7f);
@@ -1290,9 +1302,11 @@ namespace FamilyAdventure.Presentation
             float minScale = 70f / RefH * (2f * halfH);
             float maxScale = 260f / RefH * (2f * halfH);
             rawScale = Mathf.Clamp(rawScale, minScale, maxScale);
-            bodyScale = snap ? rawScale : Mathf.Lerp(bodyScale, rawScale, 1f - Mathf.Exp(-dt * ScaleSmoothRate));
+            // The smoothing keeps its own state (scaleSmooth), not the locked size, so the lock sees each real change.
+            scaleSmooth = snap || scaleSmooth <= 0f ? rawScale : Mathf.Lerp(scaleSmooth, rawScale, 1f - Mathf.Exp(-dt * ScaleSmoothRate));
+            bodyScale = scaleSmooth;
             // Distance (size) holds still through jitter like the root; it changes when the child really moves.
-            if (StillLocks && !snap) bodyScale = scaleLock.Step(new Vector3(bodyScale, 0f, 0f), ScaleBoundary * bodyScale, ScaleHold, ScaleGlide, dt).x;
+            if (StillLocks && !snap) bodyScale = scaleLock.Step(new Vector3(scaleSmooth, 0f, 0f), ScaleBoundary * scaleSmooth, ScaleHold, ScaleGlide, dt).x;
             else scaleLock.Reset();
             if (refScale <= 0f || snap) refScale = bodyScale;
             float s = bodyScale;
@@ -1359,16 +1373,17 @@ namespace FamilyAdventure.Presentation
 
             ResolveArm(-1, ls, hasLS ? rawLS : ls, up, right, forward, s, J, ToWorld2D, out Vector3 lElbow, out Vector3 lWrist, out Vector3 lHand, out Vector3 lHandDir);
             ResolveArm(1, rs, hasRS ? rawRS : rs, up, right, forward, s, J, ToWorld2D, out Vector3 rElbow, out Vector3 rWrist, out Vector3 rHand, out Vector3 rHandDir);
-            if (StillLocks && !snap)
+            // Elbows need no lock of their own: the upper-arm bone direction is already still-locked (a second lock
+            // would hold the arm twice and add lag). Only the 2D path (no world landmarks) still uses this one.
+            if (StillLocks && !snap && !bonesActive)
             {
-                // Elbows hold still relative to their shoulder; the upper arm keeps its length. Hands are untouched,
-                // so catching stays as quick as before.
                 float upperL = (lElbow - ls).magnitude, upperR = (rElbow - rs).magnitude;
                 Vector3 heldL = elbowLockL.Step(lElbow - ls, ElbowBoundary * s, ElbowHold, ElbowGlide, dt);
                 Vector3 heldR = elbowLockR.Step(rElbow - rs, ElbowBoundary * s, ElbowHold, ElbowGlide, dt);
                 if (heldL.sqrMagnitude > 1e-8f) lElbow = ls + heldL.normalized * upperL;
                 if (heldR.sqrMagnitude > 1e-8f) rElbow = rs + heldR.normalized * upperR;
             }
+            else { elbowLockL.Reset(); elbowLockR.Reset(); }
             ResolveLeg(-1, lh, hasLH ? rawLH : lh, up, right, forward, s, J, out Vector3 lKnee, out Vector3 lAnkle, out Vector3 lShoe);
             ResolveLeg(1, rh, hasRH ? rawRH : rh, up, right, forward, s, J, out Vector3 rKnee, out Vector3 rAnkle, out Vector3 rShoe);
 

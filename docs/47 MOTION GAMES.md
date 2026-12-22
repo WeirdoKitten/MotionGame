@@ -71,7 +71,7 @@ Spesifikasi sumber: `docs/motion/` (GDD Star Catch, Follow the Line, Avoid the R
     kedua karakter, tidak bergantung sumbu ekspor Blender, dan aman untuk kamera cermin. Isi: siku 0–135° (tidak
     menekuk balik), lengan atas maks 140° dari posisi tergantung (tidak menembus kepala), lutut 0–130° (tidak menekuk
     ke depan), paha maks 105°, kepala pitch ±20 / yaw ±40 / roll ±18 terhadap badan, badan condong 25 / putar 25,
-    visibility minimum 0,5, smoothing rotasi tulang chibi 18/detik. Profil Anak lebih longgar (nilai lama).
+    visibility minimum 0,5, smoothing rotasi tulang chibi 30/detik. Profil Anak lebih longgar (nilai lama).
     Referensi asli: `Art/Characters/CH_ChibiBoy/joint_limits.json` dan `BlazePoseChibiController.cs.txt` (disimpan
     sebagai .txt supaya tidak jadi driver kedua; isinya sudah diterapkan di atas).
 - Karakter 3D berdiri di **lantai**: tinggi lantai = tinggi telapak kaki terbawah, bergerak pelan (hanya diperbarui
@@ -89,27 +89,36 @@ Spesifikasi sumber: `docs/motion/` (GDD Star Catch, Follow the Line, Avoid the R
   106%); baru menekuk di bawah itu (jongkok sungguhan), mulai dari lurus tanpa loncatan. Tanpa ini IK dua tulang dekat
   posisi lurus sangat sensitif: perubahan jarak kecil = tekukan lutut besar (kaki terlihat lemas). Arah tekuk lutut
   tetap (ke arah kamera, sedikit ke luar) supaya lutut tidak berpindah sisi.
-- **Kunci diam (still-lock)** untuk pangkal badan (pinggul) dan siku (relatif ke bahu, panjang lengan atas tetap):
-  titik ditahan selama posisi asli masih di dalam batas (pinggul 0,04, siku 0,045 panjang badan); baru bergerak kalau
-  keluar batas ≥ 0,15 / 0,1 detik, atau langsung kalau keluar > 3× batas, lalu meluncur halus (0,06 / 0,05 detik).
-  Target dibaca lewat rata-rata pendek (0,08 detik), dan luncuran menuju rata-rata itu. Luncuran berhenti setelah
-  rata-rata pendek dan rata-rata panjang (0,4 detik) sama-sama dekat (< 30% batas), jadi noise tidak bisa membuatnya
-  terus meluncur, sedangkan gerakan pelan yang terus-menerus meluncur mulus tanpa patah-patah.
-- **Kunci diam di ke-12 arah tulang** (setelah filter dan slerp tampilan, semua mode kecuali Tanpa filter). Semua
-  sendi (pergelangan, lutut, badan, kepala) dibangun dari arah tulang, jadi semuanya ikut tenang. Dua tulang badan
-  dikunci di ruang dunia; tulang lengan, kaki, leher, dan garis telinga dikunci **relatif terhadap badan**, jadi saat
-  badan berputar, kepala dan anggota badan ikut terbawa dan yang ditahan hanya gerak kecilnya sendiri. Batas sudut per
-  tulang mengikuti kepekaan sudut δθ ≈ δp / L: batas posisi 3 cm dibagi panjang tulang (hasil kalibrasi, atau
-  perkiraan sebelum kalibrasi), dijepit 3–10°. Tulang pendek (leher, garis telinga) mendapat sudut lebih lebar.
-  Waktu tahan 0,2 detik, meluncur 0,06 detik. Arah telapak tangan memakai kunci yang sama (12°, 0,15 / 0,08 detik).
-  Kunci ini hanya tampilan: arah tulang yang direkam CSV dan dipakai eksperimen (`boneOut`) diambil sebelum kunci.
-  Mode **Tanpa filter** mematikan semua kunci ini supaya benar-benar mentah.
+- **Kunci diam (still-lock)**, algoritma dosen: titik atau arah ditahan selama targetnya masih di dalam batas, baru
+  bergerak kalau keluar batas selama waktu tahan, atau langsung kalau keluar > 2× batas, lalu meluncur halus. Uji
+  batas dan "2×" membaca rata-rata pendek (0,08 detik), jadi satu sampel noise tidak memicu luncuran. Luncuran
+  mengikuti target langsung (tanpa lag tambahan), dan berhenti setelah dekat rata-rata pendek dan rata-rata pendek
+  sama dengan rata-rata panjang (0,4 detik), keduanya < 50% batas.
+  Penghalusan sebelum kunci (slerp tampilan, penghalusan skala) menyimpan keadaannya sendiri. Kalau penghalusan
+  dimulai dari nilai yang sudah dikunci, kunci hanya menerima sebagian kecil tiap gerakan, sehingga batasnya membesar
+  beberapa kali dan gerakan terasa sangat lambat.
+  - **Ke-12 arah tulang** (setelah filter, semua mode kecuali Tanpa filter). Semua sendi dibangun dari arah tulang,
+    jadi pergelangan, lutut, badan, dan kepala ikut tenang. Dua tulang badan dikunci di ruang dunia; lengan, kaki,
+    leher, dan garis telinga **relatif terhadap badan**, jadi saat badan berputar semuanya ikut terbawa. Batas sudut
+    mengikuti δθ ≈ δp / L: 4 cm dibagi panjang tulang (hasil kalibrasi, atau perkiraan), 3–16°. Tahan 0,05 detik,
+    meluncur 0,03 detik. Tulang kepala (leher, garis telinga) paling pendek dan paling berisik dan tidak dipakai untuk
+    menangkap: maks 20°, tahan 0,15 detik, meluncur ke rata-rata pendek.
+  - Arah telapak tangan: 12°, 0,15 / 0,08 detik.
+  - Pangkal badan (pinggul): 0,05 panjang badan, 0,15 / 0,05 detik. Ukuran badan (jarak ke kamera): 6%, 0,3 / 0,15
+    detik. Siku punya kunci sendiri hanya di jalur 2D (tanpa world landmark), karena di jalur 3D tulang lengan atas
+    sudah dikunci.
+  - Kunci ini hanya tampilan: arah tulang yang direkam CSV dan dipakai eksperimen (`boneOut`) diambil sebelum kunci.
+    Mode **Tanpa filter** mematikan semua kunci ini supaya benar-benar mentah.
+  - Test `Avatar3D_StillLocksAddLittleLag`: lengan bawah diputar 20° dan 70°, dan lengan yang tergambar tiba (90%)
+    paling lambat 0,1 detik setelah keluaran filter (Kalman dan One Euro).
 - **Chibi: titik tumpu halus.** Pinggul chibi diturunkan dari titik tumpu kaki (kaki chibi lebih pendek). Titik
   tumpu dibaurkan menurut tinggi kedua pergelangan (sama tinggi = masing-masing 50%), tidak lagi "pergelangan
   terendah", yang bisa berganti kiri-kanan karena noise dan menggeser pinggul ke samping.
-- Test `Avatar3D_StillPoseDoesNotShake`: pose diam dengan noise acak (±1 cm melintang, ±2 cm kedalaman, ditambah
-  noise layar), 12,5 Hz, digambar 60 FPS. Tangan, lutut, badan, dan kepala harus diam di Kalman S², One Euro, dan
-  Avg + Batas untuk kedua karakter. Mode Tanpa filter jadi pembanding (rotasi kepala ±200°/detik dengan noise yang sama).
+- Test `Avatar3D_StillPoseDoesNotShake`: pose diam dengan noise acak (1 cm melintang dan 1 cm kedalaman per titik,
+  ditambah pergeseran kedalaman 1,5 cm untuk seluruh badan, ditambah noise layar), 12,5 Hz, digambar 60 FPS.
+  Tangan, lutut, dan badan harus bergerak ≥ 10× lebih sedikit dan rotasi kepala/badan ≥ 20× lebih sedikit daripada
+  mode Tanpa filter, di Kalman S², One Euro, dan Avg + Batas, untuk kedua karakter. Hasil terakhir: praktis 0
+  (Tanpa filter: rotasi kepala ±90°/detik).
 - **Anak dekat ke kamera**: pinggul di tepi bawah gambar hanya tebakan model, jadi tidak dipercaya. Badan digantung dari
   bahu (satu panjang badan ke bawah) dan berdiri tegak (tanpa condong/membungkuk dari pinggul), berpindah halus dalam
   ±0,25 detik supaya karakter tidak meloncat.
