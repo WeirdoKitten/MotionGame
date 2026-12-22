@@ -125,7 +125,7 @@ namespace FamilyAdventure.Presentation
             }
             for (int b = 0; b < PoseAvatar3D.BoneCount; b++)
             {
-                // Filter output of the active mode (Kalman S², One Euro or raw, all on the 3D direction); NIS only for Kalman.
+                // Filter output of the active mode (Kalman S², Avg + Batas, One Euro or raw, all on the 3D direction); NIS only for Kalman.
                 if (a3 == null || !p.found || !a3.BoneHasOutput(b)) { line.Append(",,,,,"); continue; }
                 var d = a3.BoneOutput(b);
                 line.Append(','); Num(d.x, "0.000000"); line.Append(','); Num(d.y, "0.000000"); line.Append(','); Num(d.z, "0.000000");

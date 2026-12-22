@@ -218,6 +218,11 @@ namespace FamilyAdventure.Presentation
         // display smoothing. This is what the research CSV records.
         readonly Vector3[] boneOut = new Vector3[BoneCount];
         readonly OneEuroFilter[] boneEuro = new OneEuroFilter[BoneCount * 3];
+        readonly WindowBoundaryFilter[] boneAvg = new WindowBoundaryFilter[BoneCount];
+        readonly Vector3[] boneRawDir = new Vector3[BoneCount];
+        readonly bool[] boneHasRaw = new bool[BoneCount];
+        readonly WindowBoundaryFilter[] jointAvg = new WindowBoundaryFilter[PoseResult.JointCount];
+        readonly WindowBoundaryFilter[] limbAvg = new WindowBoundaryFilter[4];
         public Vector3 BoneOutput(int bone) => boneOut[bone];
         public bool BoneHasOutput(int bone) => bonesActive && boneSeen[bone];
         public Quaternion TorsoRotation => smoothTorsoRot;
@@ -274,12 +279,25 @@ namespace FamilyAdventure.Presentation
                 jointFilterX[i] = new OneEuroFilter(1.6f, .015f, 1f);
                 jointFilterY[i] = new OneEuroFilter(1.6f, .015f, 1f);
                 jointFilterZ[i] = new OneEuroFilter(1.2f, .008f, 1f);
+                jointAvg[i] = new WindowBoundaryFilter(WindowBoundaryFilter.DefaultWindowSize, deadzone: .004f, boundary: .015f, holdTime: .15f, glideTime: .07f);
             }
             for (int i = 0; i < 4; i++)
             {
                 limbFilterX[i] = new OneEuroFilter(1.6f, .015f, 1f);
-                if (i == 0) for (int b = 0; b < BoneCount; b++) { boneFilter[b] = new SphereKalman(); boneNoise[b] = new BoneNoise();
-                    for (int c = 0; c < 3; c++) boneEuro[b * 3 + c] = new OneEuroFilter(BoneEuroMinCutoff, BoneEuroBeta, 1f); }
+                limbAvg[i] = new WindowBoundaryFilter(WindowBoundaryFilter.DefaultWindowSize, deadzone: .004f, boundary: .015f, holdTime: .15f, glideTime: .07f);
+                if (i == 0) for (int b = 0; b < BoneCount; b++)
+                {
+                    boneFilter[b] = new SphereKalman();
+                    boneNoise[b] = new BoneNoise();
+                    for (int c = 0; c < 3; c++) boneEuro[b * 3 + c] = new OneEuroFilter(BoneEuroMinCutoff, BoneEuroBeta, 1f);
+                    bool core = b >= BoneTorsoUp;
+                    boneAvg[b] = new WindowBoundaryFilter(
+                        WindowBoundaryFilter.DefaultWindowSize,
+                        deadzone: core ? .02f : .025f,      // ~1.1 - 1.4 deg
+                        boundary: core ? .07f : .08f,       // ~4.0 - 4.6 deg
+                        holdTime: core ? .20f : .15f,
+                        glideTime: core ? .10f : .08f);
+                }
                 limbFilterY[i] = new OneEuroFilter(1.6f, .015f, 1f);
             }
 
@@ -637,6 +655,9 @@ namespace FamilyAdventure.Presentation
             hasFloor = false; groundShift = 0f; hipTrust = 1f;
             rootLock.Reset(); elbowLockL.Reset(); elbowLockR.Reset(); scaleLock.Reset(); refScale = 0f;
             for (int e = 0; e < boneEuro.Length; e++) boneEuro[e]?.Reset();
+            for (int b = 0; b < BoneCount; b++) { boneAvg[b]?.Reset(); boneHasRaw[b] = false; }
+            for (int i = 0; i < PoseResult.JointCount; i++) jointAvg[i]?.Reset();
+            for (int i = 0; i < 4; i++) limbAvg[i]?.Reset();
             for (int f = 0; f < 2; f++) { planted[f] = stepping[f] = hasPrevAnkle[f] = hasShownFootYaw[f] = false; plantWeight[f] = outsideTime[f] = 0f; }
             torsoRest = headRest = Quaternion.identity;
             for (int b = 0; b < BoneCount; b++) { boneSeen[b] = false; boneUnseenAge[b] = 0f; }
@@ -682,6 +703,7 @@ namespace FamilyAdventure.Presentation
                             jointFilterX[i].Reset();
                             jointFilterY[i].Reset();
                             jointFilterZ[i].Reset();
+                            jointAvg[i].Reset();
                         }
                         float fx = jointFilterX[i].Filter(pose.joints[i].x * RefW, poseTimestamp);
                         float fy = jointFilterY[i].Filter(pose.joints[i].y * RefH, poseTimestamp);
@@ -705,6 +727,7 @@ namespace FamilyAdventure.Presentation
                         {
                             limbFilterX[i].Reset();
                             limbFilterY[i].Reset();
+                            limbAvg[i].Reset();
                         }
                         float fx = limbFilterX[i].Filter(pose.limbs[i].x * RefW, poseTimestamp);
                         float fy = limbFilterY[i].Filter(pose.limbs[i].y * RefH, poseTimestamp);
@@ -726,19 +749,46 @@ namespace FamilyAdventure.Presentation
                     if (hasSeenLimb[i] && !pose.seen[i]) limbUnseenAge[i] += dt;
             }
 
+            bool avgMode = Filter == BoneFilterMode.AvgBoundary;
+            if (avgMode)
+            {
+                // AvgBoundary runs its rolling N-tick average + boundary + glide on every render tick so a
+                // 100-tick window stays responsive at 60 FPS instead of waiting ~8 s at the 12.5 Hz pose rate.
+                for (int i = 0; i < PoseResult.JointCount; i++)
+                {
+                    if (!pose.jointSeen[i] || !IsFinite(pose.joints[i])) continue;
+                    float rawZ = float.IsNaN(pose.jointZ[i]) || float.IsInfinity(pose.jointZ[i]) ? 0f : Mathf.Clamp(pose.jointZ[i], -.45f, .45f);
+                    filteredJoints[i] = jointAvg[i].FilterPoint(new Vector3(pose.joints[i].x, pose.joints[i].y, rawZ), dt);
+                }
+                for (int i = 0; i < 4; i++)
+                {
+                    if (!pose.seen[i] || !IsFinite(pose.limbs[i])) continue;
+                    Vector3 f = limbAvg[i].FilterPoint(new Vector3(pose.limbs[i].x, pose.limbs[i].y, 0f), dt);
+                    filteredLimbs[i] = new Vector2(f.x, f.y);
+                }
+                if (bonesActive)
+                {
+                    for (int b = 0; b < BoneCount; b++)
+                    {
+                        if (!boneHasRaw[b] || !boneSeen[b]) continue;
+                        boneOut[b] = boneAvg[b].FilterDirection(boneRawDir[b], dt);
+                    }
+                }
+            }
+
             bool snap = !hasDisplay;
             float alpha = snap ? 1f : 1f - Mathf.Exp(-dt * SmoothRate);
             for (int i = 0; i < PoseResult.JointCount; i++)
             {
                 if (!JointAvailable(i)) continue;
-                displayJoints[i] = snap || (jointUnseenAge[i] == 0f && displayJoints[i].sqrMagnitude < 1e-6f)
+                displayJoints[i] = snap || avgMode || (jointUnseenAge[i] == 0f && displayJoints[i].sqrMagnitude < 1e-6f)
                     ? filteredJoints[i]
                     : Vector3.Lerp(displayJoints[i], filteredJoints[i], alpha);
             }
             for (int i = 0; i < 4; i++)
             {
                 if (!LimbAvailable(i)) continue;
-                displayLimbs[i] = snap || (limbUnseenAge[i] == 0f && displayLimbs[i].sqrMagnitude < 1e-6f)
+                displayLimbs[i] = snap || avgMode || (limbUnseenAge[i] == 0f && displayLimbs[i].sqrMagnitude < 1e-6f)
                     ? filteredLimbs[i]
                     : Vector2.Lerp(displayLimbs[i], filteredLimbs[i], alpha);
             }
@@ -746,8 +796,8 @@ namespace FamilyAdventure.Presentation
             {
                 if (!BoneLive(b)) continue;
                 Vector3 target = boneOut[b];
-                // No display smoothing without a filter, so the raw jitter is visible as it is.
-                boneDisplay[b] = snap || Filter == BoneFilterMode.Raw || boneDisplay[b].sqrMagnitude < .5f ? target : Vector3.Slerp(boneDisplay[b], target, alpha).normalized;
+                // No extra display smoothing in Raw (shows jitter) or AvgBoundary (already glides smoothly).
+                boneDisplay[b] = snap || Filter == BoneFilterMode.Raw || avgMode || boneDisplay[b].sqrMagnitude < .5f ? target : Vector3.Slerp(boneDisplay[b], target, alpha).normalized;
             }
             hasDisplay = true;
 
@@ -861,8 +911,8 @@ namespace FamilyAdventure.Presentation
         void UpdateBones(PoseResult pose, float timestamp, float dt)
         {
             // Every mode uses the same 3D bone directions from world landmarks and differs only in the filter:
-            // Kalman S² (K2 + K3), One Euro on the direction, or Raw (every sample as it is).
-            bool raw = Filter == BoneFilterMode.Raw, euro = Filter == BoneFilterMode.OneEuro;
+            // Kalman S² (K2 + K3), Avg + Batas (WindowBoundaryFilter), One Euro on the direction, or Raw (every sample as it is).
+            bool raw = Filter == BoneFilterMode.Raw, euro = Filter == BoneFilterMode.OneEuro, avg = Filter == BoneFilterMode.AvgBoundary;
             bonesActive = pose.hasWorld;
             if (!bonesActive) { lastBoneTime = -1f; return; }
             float step = lastBoneTime >= 0f ? Mathf.Clamp(timestamp - lastBoneTime, 0f, .5f) : 0f;
@@ -876,7 +926,16 @@ namespace FamilyAdventure.Presentation
                 }
                 float len = delta.magnitude;
                 Vector3 z = delta / len;
+                boneRawDir[b] = z;
+                boneHasRaw[b] = true;
                 var kf = boneFilter[b];
+                if (avg)
+                {
+                    if (!boneSeen[b] || boneUnseenAge[b] > HoldTime) boneAvg[b].Reset();
+                    boneOut[b] = boneAvg[b].Initialized ? boneAvg[b].Held : z;
+                    boneSeen[b] = true; boneUnseenAge[b] = 0f;
+                    continue;
+                }
                 if (euro)
                 {
                     bool restart = !boneSeen[b] || boneUnseenAge[b] > HoldTime;

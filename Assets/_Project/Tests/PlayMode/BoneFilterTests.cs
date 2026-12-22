@@ -462,5 +462,111 @@ namespace FamilyAdventure.PlayTests
             }
             yield return null;
         }
+
+        [Test] public void WindowBoundary_HoldsStillOnJitterAndGlidesAfterBoundaryHold()
+        {
+            var f = new WindowBoundaryFilter(windowSize: 100, deadzone: .005f, boundary: .02f, holdTime: .15f, glideTime: .08f);
+            Vector3 rest = new Vector3(.5f, .5f, 0f);
+            Assert.That(f.FilterPoint(rest, 1 / 60f), Is.EqualTo(rest));
+
+            // Small jitter (a few mm): rolling average stays inside deadzone/boundary, held position never moves.
+            for (int i = 0; i < 120; i++)
+            {
+                float j = i % 2 == 0 ? .004f : -.004f;
+                Vector3 got = f.FilterPoint(rest + new Vector3(j, -j, 0f), 1 / 60f);
+                Assert.That(Vector3.Distance(got, rest), Is.LessThan(1e-6f), "held position stays locked under jitter");
+            }
+            Assert.That(f.Count, Is.EqualTo(100));
+            Assert.That(f.IsMoving, Is.False);
+
+            // Real move outside the boundary: stays locked during hold time, then glides smoothly (never snaps in 1 tick).
+            Vector3 target = rest + new Vector3(.12f, 0f, 0f);
+            Vector3 afterOneTick = f.FilterPoint(target, 1 / 60f);
+            Assert.That(Vector3.Distance(afterOneTick, rest), Is.LessThan(.05f), "does not jump instantly on one tick");
+
+            bool startedMoving = false;
+            for (int i = 0; i < 200; i++)
+            {
+                f.FilterPoint(target, 1 / 60f);
+                if (f.IsMoving) startedMoving = true;
+            }
+            Assert.That(startedMoving, Is.True, "begins gliding once average leaves boundary");
+            Assert.That(Vector3.Distance(f.Held, target), Is.LessThan(.01f), "arrives at target smoothly");
+        }
+
+        [Test] public void WindowBoundary_DirectionHoldsOnNoiseAndFollowsTurn()
+        {
+            var f = new WindowBoundaryFilter(windowSize: 100, deadzone: .02f, boundary: .07f, holdTime: .15f, glideTime: .08f);
+            Vector3 down = Vector3.down;
+            Assert.That(AngleRad(f.FilterDirection(down, 1 / 60f), down), Is.LessThan(1e-5f));
+
+            // Small angular noise (~1 deg): direction stays locked completely.
+            for (int i = 0; i < 120; i++)
+            {
+                Vector3 noisy = Quaternion.Euler(i % 2 == 0 ? 1.5f : -1.5f, 0f, i % 3 == 0 ? 1f : -1f) * down;
+                Vector3 got = f.FilterDirection(noisy, 1 / 60f);
+                Assert.That(AngleRad(got, down), Is.LessThan(1e-5f), "bone direction stays locked under small noise");
+            }
+
+            // Real turn to the left: glides there smoothly.
+            Vector3 left = Vector3.left;
+            for (int i = 0; i < 220; i++) f.FilterDirection(left, 1 / 60f);
+            Assert.That(AngleRad(f.Held, left) * Mathf.Rad2Deg, Is.LessThan(5f), "bone direction follows a real turn");
+        }
+
+        [UnityTest] public IEnumerator Avatar3D_AvgBoundaryModeLocksJitterAndGlidesOnMove()
+        {
+            var previous = PoseAvatar3D.Filter;
+            PoseAvatar3D.Filter = BoneFilterMode.AvgBoundary;
+            var canvasGo = new GameObject("AvgBoundaryCanvas", typeof(RectTransform), typeof(Canvas), typeof(UnityEngine.UI.CanvasScaler));
+            canvasGo.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
+            var avatar = PoseAvatar3D.Create(canvasGo.transform);
+            try
+            {
+                var pose = new PoseResult();
+                void Set(PoseJoint j, Vector3 world) { pose.joints[(int)j] = new Vector2(.5f + world.x * .3f, .45f + world.y * .4f); pose.jointSeen[(int)j] = true; pose.world[(int)j] = world; }
+                void Fill(Vector3 leftWrist, float noise = 0f)
+                {
+                    pose.Clear(); pose.found = true; pose.hasWorld = true;
+                    Vector3 n = new Vector3(noise, -noise, noise);
+                    Set(PoseJoint.Nose, new Vector3(0, .62f, -.08f) + n); Set(PoseJoint.LeftEar, new Vector3(-.07f, .64f, 0) + n); Set(PoseJoint.RightEar, new Vector3(.07f, .64f, 0) + n);
+                    Set(PoseJoint.LeftShoulder, new Vector3(-.17f, .45f, 0)); Set(PoseJoint.RightShoulder, new Vector3(.17f, .45f, 0));
+                    Set(PoseJoint.LeftElbow, new Vector3(-.43f, .45f, 0) + n); Set(PoseJoint.LeftWrist, leftWrist + n);
+                    Set(PoseJoint.RightElbow, new Vector3(.2f, .2f, 0) + n); Set(PoseJoint.RightWrist, new Vector3(.22f, -.03f, 0) + n);
+                    Set(PoseJoint.LeftHip, new Vector3(-.1f, 0, 0)); Set(PoseJoint.RightHip, new Vector3(.1f, 0, 0));
+                    Set(PoseJoint.LeftKnee, new Vector3(-.1f, -.42f, 0)); Set(PoseJoint.RightKnee, new Vector3(.1f, -.42f, 0));
+                    Set(PoseJoint.LeftAnkle, new Vector3(-.1f, -.82f, 0)); Set(PoseJoint.RightAnkle, new Vector3(.1f, -.82f, 0));
+                    pose.hips = new Vector2(.5f, .45f);
+                }
+
+                float t = .1f;
+                Fill(new Vector3(-.67f, .45f, 0));
+                for (int i = 0; i < 10; i++) { t += 1 / 60f; avatar.ApplyPose(pose, t, 1 / 60f); yield return null; }
+                Vector3 restDir = avatar.BoneDirection(PoseAvatar3D.BoneLForearm);
+                Quaternion restHead = avatar.HeadRotation;
+
+                // Small jitter while standing still: forearm and head remain locked.
+                for (int i = 0; i < 60; i++)
+                {
+                    Fill(new Vector3(-.67f, .45f, 0), i % 2 == 0 ? .004f : -.004f);
+                    t += 1 / 60f; avatar.ApplyPose(pose, t, 1 / 60f); yield return null;
+                }
+                Assert.That(AngleRad(avatar.BoneDirection(PoseAvatar3D.BoneLForearm), restDir) * Mathf.Rad2Deg, Is.LessThan(.5f), "forearm locked under jitter");
+                Assert.That(Quaternion.Angle(avatar.HeadRotation, restHead), Is.LessThan(.5f), "head locked under jitter");
+
+                // Real forearm lift: glides up over time instead of snapping on one frame.
+                Fill(new Vector3(-.43f, .69f, 0));
+                t += 1 / 60f; avatar.ApplyPose(pose, t, 1 / 60f);
+                Assert.That(AngleRad(avatar.BoneDirection(PoseAvatar3D.BoneLForearm), Vector3.up) * Mathf.Rad2Deg, Is.GreaterThan(45f), "does not snap on first frame");
+                for (int i = 0; i < 180; i++) { t += 1 / 60f; avatar.ApplyPose(pose, t, 1 / 60f); }
+                Assert.That(AngleRad(avatar.BoneDirection(PoseAvatar3D.BoneLForearm), Vector3.up) * Mathf.Rad2Deg, Is.LessThan(10f), "glides to new forearm pose");
+            }
+            finally
+            {
+                PoseAvatar3D.Filter = previous;
+                Object.Destroy(canvasGo);
+            }
+            yield return null;
+        }
     }
 }

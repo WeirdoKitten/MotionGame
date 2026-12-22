@@ -5,7 +5,9 @@ namespace FamilyAdventure.Presentation
     // KalmanS2 = uncertainty-aware bone filter: BlazePose world landmarks -> bone direction on the unit sphere,
     // filtered by SphereKalman with direction-dependent noise from BoneNoise (needs world landmarks).
     // Raw = no filter: each bone points exactly where the latest world landmarks say (for demos and eyeballing noise).
-    public enum BoneFilterMode { OneEuro, KalmanS2, Raw }
+    // AvgBoundary = rolling N-tick average + deadzone + per-joint boundary (position & time) + smooth glide animation.
+    // New values go at the end so stored enum values keep their meaning.
+    public enum BoneFilterMode { OneEuro, KalmanS2, Raw, AvgBoundary }
 
     // K1 + K2: noise of one bone. SigmaDelta is the 3x3 covariance (m^2) of the bone vector
     // delta = child - parent, which already equals Sa + Sb - Sab - Sba (cross-covariance included).
@@ -296,6 +298,167 @@ namespace FamilyAdventure.Presentation
             if (speed > MaxSpeed) { v1 *= MaxSpeed / speed; v2 *= MaxSpeed / speed; }
             Move((float)d0 * E1 + (float)d1 * E2);
             return inlier;
+        }
+    }
+
+    // Rolling N-tick average with deadzone, position+time boundary, and smooth glide animation.
+    // Works for both 3D unit directions on S^2 (FilterDirection) and 3D joint positions (FilterPoint).
+    public sealed class WindowBoundaryFilter
+    {
+        public static int DefaultWindowSize = 100;
+
+        public readonly int WindowSize;
+        public float Deadzone;        // Ignore tiny deltas below this (radians for directions, units for points).
+        public float Boundary;        // Must leave this boundary for HoldTime seconds before moving.
+        public float HoldTime;        // Time (s) target must stay outside Boundary before moving begins.
+        public float GlideTime;       // Exponential smoothing time constant (s) while animating to the new target.
+        public float BreakawayFactor; // Jump > Boundary * BreakawayFactor starts gliding immediately.
+
+        readonly Vector3[] buffer;
+        int head, count;
+        Vector3 sum;
+
+        public bool Initialized { get; private set; }
+        public bool IsMoving { get; private set; }
+        public float OutsideTime { get; private set; }
+        public int Count => count;
+        public Vector3 Average { get; private set; }
+        public Vector3 Held { get; private set; }
+
+        public WindowBoundaryFilter(int windowSize = -1, float deadzone = .005f, float boundary = .02f,
+            float holdTime = .15f, float glideTime = .08f, float breakawayFactor = 3f)
+        {
+            WindowSize = Mathf.Max(1, windowSize > 0 ? windowSize : DefaultWindowSize);
+            Deadzone = Mathf.Max(0f, deadzone);
+            Boundary = Mathf.Max(Deadzone, boundary);
+            HoldTime = Mathf.Max(0f, holdTime);
+            GlideTime = Mathf.Max(.001f, glideTime);
+            BreakawayFactor = Mathf.Max(1.5f, breakawayFactor);
+            buffer = new Vector3[WindowSize];
+        }
+
+        public void Reset()
+        {
+            head = count = 0;
+            sum = Vector3.zero;
+            Initialized = false;
+            IsMoving = false;
+            OutsideTime = 0f;
+            Average = Vector3.zero;
+            Held = Vector3.zero;
+        }
+
+        void Push(Vector3 sample)
+        {
+            if (count == WindowSize) sum -= buffer[head];
+            else count++;
+            buffer[head] = sample;
+            sum += sample;
+            head = (head + 1) % WindowSize;
+            Average = sum / count;
+        }
+
+        // Filter a 3D unit direction on S^2. Distance/deadzone/boundary are in radians; movement uses Slerp.
+        public Vector3 FilterDirection(Vector3 sample, float dt)
+        {
+            if (sample.sqrMagnitude < 1e-8f) return Initialized ? Held : Vector3.down;
+            Vector3 z = sample.normalized;
+            if (!Initialized)
+            {
+                Initialized = true;
+                Push(z);
+                Average = z;
+                Held = z;
+                return Held;
+            }
+            Push(z);
+            Vector3 target = Average.sqrMagnitude > 1e-8f ? Average.normalized : z;
+            float angle = Mathf.Acos(Mathf.Clamp(Vector3.Dot(Held, target), -1f, 1f));
+
+            if (IsMoving)
+            {
+                float alpha = 1f - Mathf.Exp(-Mathf.Max(0f, dt) / GlideTime);
+                Held = Vector3.Slerp(Held, target, alpha).normalized;
+                float remaining = Mathf.Acos(Mathf.Clamp(Vector3.Dot(Held, target), -1f, 1f));
+                if (remaining <= Mathf.Max(Deadzone, Boundary * .2f))
+                {
+                    IsMoving = false;
+                    OutsideTime = 0f;
+                }
+            }
+            else if (angle <= Deadzone)
+            {
+                OutsideTime = 0f;
+            }
+            else if (angle > Boundary * BreakawayFactor)
+            {
+                IsMoving = true;
+                OutsideTime = 0f;
+            }
+            else if (angle > Boundary)
+            {
+                OutsideTime += Mathf.Max(0f, dt);
+                if (OutsideTime >= HoldTime)
+                {
+                    IsMoving = true;
+                    OutsideTime = 0f;
+                }
+            }
+            else
+            {
+                OutsideTime = 0f;
+            }
+            return Held;
+        }
+
+        // Filter a 3D/2D position. Distance/deadzone/boundary are in sample units; movement uses Lerp.
+        public Vector3 FilterPoint(Vector3 sample, float dt)
+        {
+            if (!Initialized)
+            {
+                Initialized = true;
+                Push(sample);
+                Average = sample;
+                Held = sample;
+                return Held;
+            }
+            Push(sample);
+            Vector3 target = Average;
+            float dist = (target - Held).magnitude;
+
+            if (IsMoving)
+            {
+                float alpha = 1f - Mathf.Exp(-Mathf.Max(0f, dt) / GlideTime);
+                Held = Vector3.Lerp(Held, target, alpha);
+                if ((target - Held).magnitude <= Mathf.Max(Deadzone, Boundary * .2f))
+                {
+                    IsMoving = false;
+                    OutsideTime = 0f;
+                }
+            }
+            else if (dist <= Deadzone)
+            {
+                OutsideTime = 0f;
+            }
+            else if (dist > Boundary * BreakawayFactor)
+            {
+                IsMoving = true;
+                OutsideTime = 0f;
+            }
+            else if (dist > Boundary)
+            {
+                OutsideTime += Mathf.Max(0f, dt);
+                if (OutsideTime >= HoldTime)
+                {
+                    IsMoving = true;
+                    OutsideTime = 0f;
+                }
+            }
+            else
+            {
+                OutsideTime = 0f;
+            }
+            return Held;
         }
     }
 }

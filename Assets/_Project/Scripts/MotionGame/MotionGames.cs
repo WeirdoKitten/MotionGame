@@ -89,13 +89,17 @@ namespace FamilyAdventure.Presentation
                 : current == PoseModelKind.BlazePoseFull ? PoseModelKind.BlazePoseHeavy
                 : current == PoseModelKind.BlazePoseHeavy ? PoseModelKind.MoveNet : PoseModelKind.BlazePose;
         }
-        // Kalman S2 -> One Euro -> no filter -> Kalman S2.
+        // Kalman S2 -> Avg + Batas -> One Euro -> no filter -> Kalman S2.
         public static void CycleFilter() =>
-            PoseAvatar3D.Filter = PoseAvatar3D.Filter == BoneFilterMode.KalmanS2 ? BoneFilterMode.OneEuro
+            PoseAvatar3D.Filter = PoseAvatar3D.Filter == BoneFilterMode.KalmanS2 ? BoneFilterMode.AvgBoundary
+                : PoseAvatar3D.Filter == BoneFilterMode.AvgBoundary ? BoneFilterMode.OneEuro
                 : PoseAvatar3D.Filter == BoneFilterMode.OneEuro ? BoneFilterMode.Raw : BoneFilterMode.KalmanS2;
         public static string FilterName(BoneFilterMode mode) => mode switch
         {
-            BoneFilterMode.KalmanS2 => "Filter: Kalman S\u00b2", BoneFilterMode.OneEuro => "Filter: One Euro", _ => "Filter: Tanpa filter",
+            BoneFilterMode.KalmanS2 => "Filter: Kalman S\u00b2",
+            BoneFilterMode.AvgBoundary => "Filter: Avg + Batas",
+            BoneFilterMode.OneEuro => "Filter: One Euro",
+            _ => "Filter: Tanpa filter",
         };
         // Shows a filter name on a label. The font's own superscript two is tiny (it read as an apostrophe), so it is
         // drawn 1.3x larger: still raised like a superscript, but readable.
