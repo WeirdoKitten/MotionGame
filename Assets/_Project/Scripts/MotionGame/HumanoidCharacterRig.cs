@@ -194,11 +194,11 @@ namespace FamilyAdventure.Presentation
             if (avatar != null && avatar.isValid && avatar.isHuman) { avatar.name = "CH_ChibiBoy (runtime)"; Animator.avatar = avatar; }
         }
 
-        // Matte clay look on URP: the imported materials (or URP Lit copies if a shader is missing) without gloss
-        // and reflections; the three textures are put back by material name if the embedded ones did not come in.
+        // Flat unlit look on URP: switch every material to URP/Unlit with no lights or shadows; the three textures
+        // are put back by material name if the embedded ones did not come in.
         static void ClayMaterials(GameObject instance)
         {
-            var lit = Shader.Find("Universal Render Pipeline/Lit");
+            var unlit = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Texture");
             foreach (var r in instance.GetComponentsInChildren<Renderer>(true))
             {
                 var mats = r.materials;
@@ -208,18 +208,20 @@ namespace FamilyAdventure.Presentation
                     if (m == null) continue;
                     Texture tex = m.HasProperty("_BaseMap") ? m.GetTexture("_BaseMap") : m.HasProperty("_MainTex") ? m.GetTexture("_MainTex") : null;
                     Color color = m.HasProperty("_BaseColor") ? m.GetColor("_BaseColor") : m.HasProperty("_Color") ? m.GetColor("_Color") : Color.white;
-                    bool broken = m.shader == null || !m.shader.isSupported || !m.shader.name.StartsWith("Universal Render Pipeline");
-                    if (broken && lit != null) { m = new Material(lit) { name = mats[i].name }; mats[i] = m; }
+                    if (unlit != null && m.shader != unlit)
+                    {
+                        m = new Material(unlit) { name = mats[i].name };
+                        mats[i] = m;
+                    }
                     if (tex == null) tex = TextureFor(m.name);
                     if (m.HasProperty("_BaseMap") && tex != null) m.SetTexture("_BaseMap", tex);
+                    if (m.HasProperty("_MainTex") && tex != null) m.SetTexture("_MainTex", tex);
                     if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", color);
-                    if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", .12f);
-                    if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", 0f);
-                    if (m.HasProperty("_SpecularHighlights")) { m.SetFloat("_SpecularHighlights", 0f); m.EnableKeyword("_SPECULARHIGHLIGHTS_OFF"); }
-                    if (m.HasProperty("_EnvironmentReflections")) { m.SetFloat("_EnvironmentReflections", 0f); m.EnableKeyword("_ENVIRONMENTREFLECTIONS_OFF"); }
+                    if (m.HasProperty("_Color")) m.SetColor("_Color", color);
                 }
                 r.materials = mats;
                 r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                r.receiveShadows = false;
                 if (r is SkinnedMeshRenderer smr) smr.updateWhenOffscreen = true;
             }
         }

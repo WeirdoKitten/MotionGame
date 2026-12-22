@@ -30,7 +30,6 @@ namespace FamilyAdventure.Presentation
 
         // Built-in stylized 3D character rig parts.
         Transform characterRoot;
-        Transform shadowTr;
         Transform torsoRoot;
         Transform headRoot;
         GameObject normalEyesGroup, happyEyesGroup, oopsEyesGroup;
@@ -334,30 +333,6 @@ namespace FamilyAdventure.Presentation
             studioCamera.allowHDR = false;
             studioCamera.allowMSAA = true;
             studioCamera.depth = -10f;
-
-            // Warm storybook 3-point lighting isolated to AvatarLayer.
-            AddLight("KeyLight", LightType.Directional, new Color(1f, .96f, .88f), 1.35f, 0f,
-                Vector3.zero, Quaternion.Euler(26f, -24f, 0f));
-            AddLight("FillLight", LightType.Point, new Color(.76f, .88f, 1f), 18f, 24f,
-                new Vector3(4.5f, 1.5f, -5.5f), Quaternion.identity);
-            AddLight("RimLight", LightType.Point, new Color(1f, .90f, .70f), 16f, 22f,
-                new Vector3(-3.5f, 3.5f, 4.2f), Quaternion.identity);
-        }
-
-        void AddLight(string name, LightType type, Color color, float intensity, float range, Vector3 localPos, Quaternion localRot)
-        {
-            var go = new GameObject(name);
-            go.transform.SetParent(stageRoot.transform, false);
-            go.transform.localPosition = localPos;
-            go.transform.localRotation = localRot;
-            go.layer = AvatarLayer;
-            var l = go.AddComponent<Light>();
-            l.type = type;
-            l.color = color;
-            l.intensity = intensity;
-            l.range = range;
-            l.shadows = LightShadows.None;
-            l.cullingMask = 1 << AvatarLayer;
         }
 
         void BuildCharacter()
@@ -365,11 +340,6 @@ namespace FamilyAdventure.Presentation
             characterRoot = new GameObject("Character3D").transform;
             characterRoot.SetParent(stageRoot.transform, false);
             characterRoot.gameObject.layer = AvatarLayer;
-
-            // Ground shadow disc shared by both custom and built-in rigs.
-            shadowTr = MakePart("Shadow", characterRoot, Avatar3DArt.Quad(), "shadow",
-                Vector3.zero, Vector3.one, Quaternion.Euler(78f, 0f, 0f));
-            shadowTr.gameObject.SetActive(false); // no ground shadow (kept for the floor position code)
 
             kidRoot = new GameObject("Kid").transform;
             kidRoot.SetParent(characterRoot, false);
@@ -1432,11 +1402,6 @@ namespace FamilyAdventure.Presentation
                 headUp = limitedHead * Vector3.up;
                 headCenter = shoulderMid + headUp * (headDia * .42f);
             }
-
-            // Ground shadow on the floor (or below the lower shoe before there is one).
-            float groundY = hasFloor ? floorY : Mathf.Min(lShoe.y, rShoe.y) - s * SoleDrop;
-            shadowTr.localPosition = new Vector3((lShoe.x + rShoe.x) * .5f, groundY, (lShoe.z + rShoe.z) * .5f);
-            shadowTr.localScale = new Vector3(s * 1.15f * shadowScaleHint, s * .42f * shadowScaleHint, 1f);
 
             Vector3 torsoMid = hipMid + up * (TorsoLen * .5f * s);
             float torsoYawDeg = smoothTorsoRot.eulerAngles.y;

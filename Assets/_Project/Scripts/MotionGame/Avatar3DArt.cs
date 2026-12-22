@@ -4,7 +4,7 @@ using UnityEngine.Rendering;
 
 namespace FamilyAdventure.Presentation
 {
-    // Cached procedural 3D meshes and URP Lit materials for PoseAvatar3D.
+    // Cached procedural 3D meshes and URP Unlit materials for PoseAvatar3D.
     // All assets use null-safe caching so Enter Play Mode without Domain Reload stays safe.
     internal static class Avatar3DArt
     {
@@ -50,30 +50,13 @@ namespace FamilyAdventure.Presentation
 
         static Material CreateLit(Color color, float smoothness, float metallic, float emissionFactor)
         {
-            Material mat;
-            var rp = GraphicsSettings.currentRenderPipeline;
-            if (rp != null && rp.defaultMaterial != null)
-            {
-                mat = new Material(rp.defaultMaterial);
-            }
-            else
-            {
-                var shader = Shader.Find("Universal Render Pipeline/Lit")
-                    ?? Shader.Find("Universal Render Pipeline/Simple Lit")
-                    ?? Shader.Find("Standard");
-                mat = new Material(shader);
-            }
+            var shader = Shader.Find("Universal Render Pipeline/Unlit")
+                ?? Shader.Find("Unlit/Color")
+                ?? Shader.Find("Sprites/Default");
+            var mat = new Material(shader);
 
             if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", color);
             if (mat.HasProperty("_Color")) mat.SetColor("_Color", color);
-            if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", smoothness);
-            if (mat.HasProperty("_Glossiness")) mat.SetFloat("_Glossiness", smoothness);
-            if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", metallic);
-            if (mat.HasProperty("_EmissionColor"))
-            {
-                mat.EnableKeyword("_EMISSION");
-                mat.SetColor("_EmissionColor", color * emissionFactor);
-            }
             mat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.None;
             return mat;
         }
