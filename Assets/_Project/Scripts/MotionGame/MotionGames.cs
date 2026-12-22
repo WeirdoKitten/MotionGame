@@ -61,14 +61,17 @@ namespace FamilyAdventure.Presentation
             // Development settings (also on the researcher panel). The 3D character is the default; the skeleton view
             // (MotionGame.UseAvatar3D = false) is kept in code, its button hidden.
             var model = UiKit.Button(root, ModelName(MotionSensor.PreferredModel), () => { }, false, 60); model.name = "Model";
-            UiKit.Anchor((RectTransform)model.transform, .2f, .05f, .48f, .14f);
+            UiKit.Anchor((RectTransform)model.transform, .05f, .05f, .33f, .14f);
             var modelLabel = model.GetComponentInChildren<Text>();
             model.onClick.AddListener(() => { CycleModel(); modelLabel.text = ModelName(MotionSensor.PreferredModel); });
             var filterBtn = UiKit.Button(root, FilterName(PoseAvatar3D.Filter), () => { }, false, 60); filterBtn.name = "FilterMode";
-            UiKit.Anchor((RectTransform)filterBtn.transform, .52f, .05f, .8f, .14f);
+            UiKit.Anchor((RectTransform)filterBtn.transform, .36f, .05f, .64f, .14f);
             var filterLabel = filterBtn.GetComponentInChildren<Text>();
             ShowFilter(filterLabel, PoseAvatar3D.Filter);
             filterBtn.onClick.AddListener(() => { CycleFilter(); ShowFilter(filterLabel, PoseAvatar3D.Filter); });
+            // Character: the original kid or CH_ChibiBoy (CharacterSwitcher, also in every game's HUD).
+            var character = CharacterSwitcher.CreateButton(root, 60);
+            UiKit.Anchor((RectTransform)character.transform, .67f, .05f, .95f, .14f);
             // Labels follow changes made on the researcher panel.
             labels = new[] { modelLabel, filterLabel };
         }
@@ -314,6 +317,9 @@ namespace FamilyAdventure.Presentation
             var scorePlate = UiKit.Rect("Score plate", hud); UiKit.Skinned(scorePlate.gameObject, UiKit.Skin.Wood); UiKit.Anchor(scorePlate, .012f, .885f, .17f, .975f);
             var star = MotionUi.Picture(hud, "Score star", "star"); UiKit.Anchor(star.rectTransform, .02f, .885f, .08f, .975f);
             scoreText = Text(hud, "0", 46, .085f, .885f, .165f, .975f); scoreText.alignment = TextAnchor.MiddleLeft;
+            // Switch the character mid-game: small, bottom-left, away from the play area and hidden while mapping.
+            var character = CharacterSwitcher.CreateButton(hud, 44);
+            UiKit.Anchor((RectTransform)character.transform, .01f, .012f, .19f, .075f);
             cue = Text(root, Instruction, 34, .15f, .8f, .85f, .9f);
             cueHome = cue.rectTransform;
             countdown = Text(root, "3", 150, .3f, .3f, .7f, .7f);

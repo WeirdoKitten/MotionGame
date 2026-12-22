@@ -132,6 +132,9 @@ namespace FamilyAdventure.Presentation
 
     sealed class BlazePoseTracker : PoseTracker
     {
+        // Landmarks below this visibility / presence are not used (the avatar holds the joint for a moment).
+        // Set from the active character's JointLimitProfile.
+        public static float MinVisibility = .5f;
         const int DetectorSize = 224, LandmarkSize = 256, Anchors = 2254;
         // Landmark indices (MediaPipe pose): index fingers, foot tips, hips, knees and ankles.
         const int LeftIndex = 19, RightIndex = 20, LeftFootTip = 31, RightFootTip = 32, LeftHip = 23, RightHip = 24;
@@ -200,7 +203,7 @@ namespace FamilyAdventure.Presentation
                 }
                 result.hasWorld = worldPoints != null && worldPoints.shape.length >= 3 * 33;
                 Vector2 Point(int k) => Screen(m2.Map(points[5 * k], points[5 * k + 1]), width, height);
-                bool Visible(int k) => points[5 * k + 3] > .5f && points[5 * k + 4] > .5f;
+                bool Visible(int k) => points[5 * k + 3] > MinVisibility && points[5 * k + 4] > MinVisibility;
                 int[] limbs = { LeftIndex, RightIndex, LeftFootTip, RightFootTip };
                 for (int i = 0; i < 4; i++) { result.limbs[i] = Point(limbs[i]); result.seen[i] = Visible(limbs[i]); }
                 for (int i = 0; i < 6; i++) { result.legs[i] = Point(Legs[i]); result.legSeen[i] = Visible(Legs[i]); }

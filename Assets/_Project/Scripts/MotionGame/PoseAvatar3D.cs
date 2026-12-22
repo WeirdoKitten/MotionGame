@@ -49,13 +49,16 @@ namespace FamilyAdventure.Presentation
         ArmRig leftArm, rightArm;
         LegRig leftLeg, rightLeg;
 
-        // Optional drop-in Humanoid prefab rig.
-        Animator customAnimator;
-        Transform customRoot;
-        Transform[] customBones;
-        Quaternion[] customInitRot;
-        Vector3[] customRestDir;
-        float customScale = 1f;
+        // Characters: the original kid built from shapes (kidRoot) and the CH_ChibiBoy humanoid model (chibiRig).
+        // Both are driven from the same skeleton; only the active one is shown. Joint limits come from the active
+        // character's profile (JointLimitProfile, editable assets in Resources/Characters).
+        Transform kidRoot;
+        HumanoidCharacterRig chibiRig;
+        AvatarCharacter activeCharacter = AvatarCharacter.Kid;
+        JointLimitProfile profile;
+        public AvatarCharacter ActiveCharacter => activeCharacter;
+        public JointLimitProfile Profile => profile != null ? profile : (profile = JointLimitProfile.Load(activeCharacter));
+        public HumanoidCharacterRig ChibiRig => chibiRig;
 
         // Filtering & animation state.
         readonly OneEuroFilter[] jointFilterX = new OneEuroFilter[PoseResult.JointCount];
@@ -367,72 +370,31 @@ namespace FamilyAdventure.Presentation
             shadowTr = MakePart("Shadow", characterRoot, Avatar3DArt.Quad(), "shadow",
                 Vector3.zero, Vector3.one, Quaternion.Euler(78f, 0f, 0f));
 
-            // Optional drop-in Humanoid 3D prefab override.
-            var customPrefab = Resources.Load<GameObject>("Motion/Avatar3D/Character");
-            if (customPrefab != null && TryBindCustomHumanoid(customPrefab)) return;
-
+            kidRoot = new GameObject("Kid").transform;
+            kidRoot.SetParent(characterRoot, false);
+            kidRoot.gameObject.layer = AvatarLayer;
             BuildStylizedKid();
+            chibiRig = HumanoidCharacterRig.LoadChibi(characterRoot, AvatarLayer);
+            SetCharacter(CharacterSwitcher.Current);
+            CharacterSwitcher.Changed += OnCharacterChanged;
         }
 
-        bool TryBindCustomHumanoid(GameObject prefab)
+        void OnCharacterChanged() { if (this != null) SetCharacter(CharacterSwitcher.Current); }
+
+        /// <summary>Shows one character and points the pose driver at it. The chibi is posed from its own rest
+        /// pose every frame, so switching back and forth never accumulates rotations.</summary>
+        public void SetCharacter(AvatarCharacter character)
         {
-            var instance = Instantiate(prefab, characterRoot, false);
-            SetLayerRecursive(instance, AvatarLayer);
-            var anim = instance.GetComponentInChildren<Animator>();
-            if (anim == null || !anim.isHuman)
+            if (character == AvatarCharacter.Chibi && chibiRig == null) character = AvatarCharacter.Kid;
+            activeCharacter = character;
+            profile = JointLimitProfile.Load(character);
+            BlazePoseTracker.MinVisibility = profile.minVisibility;
+            if (kidRoot != null) kidRoot.gameObject.SetActive(character == AvatarCharacter.Kid);
+            if (chibiRig != null)
             {
-                Destroy(instance);
-                return false;
+                chibiRig.ResetToRest();
+                chibiRig.Root.gameObject.SetActive(character == AvatarCharacter.Chibi);
             }
-
-            customAnimator = anim;
-            customRoot = instance.transform;
-            anim.enabled = false;
-
-            var boneIds = new[]
-            {
-                HumanBodyBones.Hips, HumanBodyBones.Spine, HumanBodyBones.Head,
-                HumanBodyBones.LeftUpperArm, HumanBodyBones.LeftLowerArm,
-                HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm,
-                HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftLowerLeg,
-                HumanBodyBones.RightUpperLeg, HumanBodyBones.RightLowerLeg
-            };
-            customBones = new Transform[boneIds.Length];
-            customInitRot = new Quaternion[boneIds.Length];
-            customRestDir = new Vector3[boneIds.Length];
-
-            for (int i = 0; i < boneIds.Length; i++)
-            {
-                var tr = anim.GetBoneTransform(boneIds[i]);
-                customBones[i] = tr;
-                customInitRot[i] = tr != null ? tr.rotation : Quaternion.identity;
-            }
-
-            Vector3 RestDir(int parentIdx, HumanBodyBones childBone, Vector3 fallback)
-            {
-                var p = customBones[parentIdx];
-                var c = anim.GetBoneTransform(childBone);
-                if (p != null && c != null && (c.position - p.position).sqrMagnitude > 1e-5f)
-                    return (c.position - p.position).normalized;
-                return fallback;
-            }
-            customRestDir[3] = RestDir(3, HumanBodyBones.LeftLowerArm, Vector3.left);
-            customRestDir[4] = RestDir(4, HumanBodyBones.LeftHand, Vector3.left);
-            customRestDir[5] = RestDir(5, HumanBodyBones.RightLowerArm, Vector3.right);
-            customRestDir[6] = RestDir(6, HumanBodyBones.RightHand, Vector3.right);
-            customRestDir[7] = RestDir(7, HumanBodyBones.LeftLowerLeg, Vector3.down);
-            customRestDir[8] = RestDir(8, HumanBodyBones.LeftFoot, Vector3.down);
-            customRestDir[9] = RestDir(9, HumanBodyBones.RightLowerLeg, Vector3.down);
-            customRestDir[10] = RestDir(10, HumanBodyBones.RightFoot, Vector3.down);
-
-            var hips = customBones[0];
-            var head = customBones[2];
-            if (hips != null && head != null)
-            {
-                float h = Vector3.Distance(hips.position, head.position);
-                if (h > .1f) customScale = 1f / h;
-            }
-            return true;
         }
 
         void BuildStylizedKid()
@@ -442,7 +404,7 @@ namespace FamilyAdventure.Presentation
 
             // Torso assembly: white t-shirt + collar/neck + extruded golden star + navy shorts pelvis.
             torsoRoot = new GameObject("Torso").transform;
-            torsoRoot.SetParent(characterRoot, false);
+            torsoRoot.SetParent(kidRoot, false);
             torsoRoot.gameObject.layer = AvatarLayer;
 
             MakePart("ShirtBody", torsoRoot, cyl, "shirt", new Vector3(0f, .12f, 0f), new Vector3(.96f, .76f, .58f));
@@ -456,7 +418,7 @@ namespace FamilyAdventure.Presentation
 
             // Head assembly: round head, ears, layered 3D sculpted hair, expressive face.
             headRoot = new GameObject("Head").transform;
-            headRoot.SetParent(characterRoot, false);
+            headRoot.SetParent(kidRoot, false);
             headRoot.gameObject.layer = AvatarLayer;
 
             MakePart("Skull", headRoot, sphere, "skin", Vector3.zero, new Vector3(1.06f, .98f, .96f));
@@ -540,15 +502,15 @@ namespace FamilyAdventure.Presentation
             var cyl = Avatar3DArt.Cylinder();
             var arm = new ArmRig
             {
-                shoulderBall = MakePart(label + "Shoulder", characterRoot, sphere, "shirt", Vector3.zero, Vector3.one),
-                upperSleeve = MakePart(label + "Sleeve", characterRoot, cyl, "shirt", Vector3.zero, Vector3.one),
-                upperSkin = MakePart(label + "UpperArm", characterRoot, cyl, "skin", Vector3.zero, Vector3.one),
-                elbowBall = MakePart(label + "Elbow", characterRoot, sphere, "skin", Vector3.zero, Vector3.one),
-                forearm = MakePart(label + "Forearm", characterRoot, cyl, "skin", Vector3.zero, Vector3.one),
-                wristBall = MakePart(label + "Wrist", characterRoot, sphere, "skin", Vector3.zero, Vector3.one),
+                shoulderBall = MakePart(label + "Shoulder", kidRoot, sphere, "shirt", Vector3.zero, Vector3.one),
+                upperSleeve = MakePart(label + "Sleeve", kidRoot, cyl, "shirt", Vector3.zero, Vector3.one),
+                upperSkin = MakePart(label + "UpperArm", kidRoot, cyl, "skin", Vector3.zero, Vector3.one),
+                elbowBall = MakePart(label + "Elbow", kidRoot, sphere, "skin", Vector3.zero, Vector3.one),
+                forearm = MakePart(label + "Forearm", kidRoot, cyl, "skin", Vector3.zero, Vector3.one),
+                wristBall = MakePart(label + "Wrist", kidRoot, sphere, "skin", Vector3.zero, Vector3.one),
                 handRoot = new GameObject(label + "Hand").transform
             };
-            arm.handRoot.SetParent(characterRoot, false);
+            arm.handRoot.SetParent(kidRoot, false);
             arm.handRoot.gameObject.layer = AvatarLayer;
             MakePart("Palm", arm.handRoot, sphere, "skin", Vector3.zero, new Vector3(1f, 1.05f, .78f));
             // Thumb points inward-up on palm facing camera (-side * X).
@@ -562,16 +524,16 @@ namespace FamilyAdventure.Presentation
             var cyl = Avatar3DArt.Cylinder();
             var leg = new LegRig
             {
-                hipBall = MakePart(label + "Hip", characterRoot, sphere, "shorts", Vector3.zero, Vector3.one),
-                upperShorts = MakePart(label + "UpperShorts", characterRoot, cyl, "shorts", Vector3.zero, Vector3.one),
-                upperSkin = MakePart(label + "UpperSkin", characterRoot, cyl, "skin", Vector3.zero, Vector3.one),
-                kneeBall = MakePart(label + "Knee", characterRoot, sphere, "skin", Vector3.zero, Vector3.one),
-                lowerSkin = MakePart(label + "LowerSkin", characterRoot, cyl, "skin", Vector3.zero, Vector3.one),
-                lowerSock = MakePart(label + "Sock", characterRoot, cyl, "shoe-white", Vector3.zero, Vector3.one),
-                ankleBall = MakePart(label + "Ankle", characterRoot, sphere, "shoe-white", Vector3.zero, Vector3.one),
+                hipBall = MakePart(label + "Hip", kidRoot, sphere, "shorts", Vector3.zero, Vector3.one),
+                upperShorts = MakePart(label + "UpperShorts", kidRoot, cyl, "shorts", Vector3.zero, Vector3.one),
+                upperSkin = MakePart(label + "UpperSkin", kidRoot, cyl, "skin", Vector3.zero, Vector3.one),
+                kneeBall = MakePart(label + "Knee", kidRoot, sphere, "skin", Vector3.zero, Vector3.one),
+                lowerSkin = MakePart(label + "LowerSkin", kidRoot, cyl, "skin", Vector3.zero, Vector3.one),
+                lowerSock = MakePart(label + "Sock", kidRoot, cyl, "shoe-white", Vector3.zero, Vector3.one),
+                ankleBall = MakePart(label + "Ankle", kidRoot, sphere, "shoe-white", Vector3.zero, Vector3.one),
                 shoeRoot = new GameObject(label + "Shoe").transform
             };
-            leg.shoeRoot.SetParent(characterRoot, false);
+            leg.shoeRoot.SetParent(kidRoot, false);
             leg.shoeRoot.gameObject.layer = AvatarLayer;
             // Chunky cartoon sneaker facing forward (-Z).
             MakePart("Upper", leg.shoeRoot, sphere, "shoe-blue", new Vector3(0f, .06f, -.08f), new Vector3(.62f, .50f, 1.05f));
@@ -1007,12 +969,13 @@ namespace FamilyAdventure.Presentation
             if (!BoneLive(BoneTorsoUp) || !BoneLive(BoneShoulderLine) || !Frame(boneDisplay[BoneTorsoUp], boneDisplay[BoneShoulderLine], out Quaternion raw)) return false;
             raw = raw * Quaternion.Inverse(torsoRest);
             Vector3 up = raw * Vector3.up;
-            if (Vector3.Angle(Vector3.up, up) > MaxBodyLean)
-                raw = Quaternion.FromToRotation(up, Vector3.RotateTowards(Vector3.up, up, MaxBodyLean * Mathf.Deg2Rad, 0f)) * raw;
+            float maxLean = Mathf.Min(MaxBodyLean, Profile.torsoLean), maxTwist = Mathf.Min(MaxBodyYaw, Profile.torsoTwist);
+            if (Vector3.Angle(Vector3.up, up) > maxLean)
+                raw = Quaternion.FromToRotation(up, Vector3.RotateTowards(Vector3.up, up, maxLean * Mathf.Deg2Rad, 0f)) * raw;
             up = raw * Vector3.up;
             Vector3 fwd = raw * Vector3.forward;
             float yaw = Vector3.SignedAngle(Vector3.ProjectOnPlane(Vector3.forward, up), fwd, up);
-            if (Mathf.Abs(yaw) > MaxBodyYaw) raw = Quaternion.AngleAxis(Mathf.Clamp(yaw, -MaxBodyYaw, MaxBodyYaw) - yaw, up) * raw;
+            if (Mathf.Abs(yaw) > maxTwist) raw = Quaternion.AngleAxis(Mathf.Clamp(yaw, -maxTwist, maxTwist) - yaw, up) * raw;
             rot = raw;
             return true;
         }
@@ -1327,7 +1290,8 @@ namespace FamilyAdventure.Presentation
             Vector3 torsoVec = rawShoulderMid - hipMid;
             Vector2 up2D = new Vector2(torsoVec.x, torsoVec.y);
             up2D = up2D.sqrMagnitude > .001f ? up2D.normalized : Vector2.up;
-            float lean = Mathf.Clamp(Vector2.SignedAngle(Vector2.up, up2D), -35f, 35f) * hipTrust;
+            float leanMax = Mathf.Min(35f, Profile.torsoLean);
+            float lean = Mathf.Clamp(Vector2.SignedAngle(Vector2.up, up2D), -leanMax, leanMax) * hipTrust;
             Vector2 clampedUp2D = Quaternion.Euler(0f, 0f, lean) * Vector2.up;
             Vector3 up = new Vector3(clampedUp2D.x, clampedUp2D.y, Mathf.Tan(smoothPitch * Mathf.Deg2Rad)).normalized;
 
@@ -1370,6 +1334,12 @@ namespace FamilyAdventure.Presentation
             }
             ResolveLeg(-1, lh, hasLH ? rawLH : lh, up, right, forward, s, J, out Vector3 lKnee, out Vector3 lAnkle, out Vector3 lShoe);
             ResolveLeg(1, rh, hasRH ? rawRH : rh, up, right, forward, s, J, out Vector3 rKnee, out Vector3 rAnkle, out Vector3 rShoe);
+
+            // Joint limits of the active character (anatomical, on the shared skeleton; `forward` is the body's back).
+            LimitArm(ls, up, forward, ref lElbow, ref lWrist, ref lHand);
+            LimitArm(rs, up, forward, ref rElbow, ref rWrist, ref rHand);
+            LimitLeg(lh, up, forward, ref lKnee, ref lAnkle, ref lShoe);
+            LimitLeg(rh, up, forward, ref rKnee, ref rAnkle, ref rShoe);
 
             // Stand on the floor: shift the whole body so the lower sole touches it.
             bool lLegSeen = LegSeen(-1), rLegSeen = LegSeen(1);
@@ -1454,6 +1424,13 @@ namespace FamilyAdventure.Presentation
                 headUp = filteredHead * Vector3.up;
                 headCenter = shoulderMid + headUp * (headDia * .42f);
             }
+            Quaternion limitedHead = LimitHead(smoothTorsoRot, smoothHeadRot);
+            if (Quaternion.Angle(limitedHead, smoothHeadRot) > .5f)
+            {
+                smoothHeadRot = limitedHead;
+                headUp = limitedHead * Vector3.up;
+                headCenter = shoulderMid + headUp * (headDia * .42f);
+            }
 
             // Ground shadow on the floor (or below the lower shoe before there is one).
             float groundY = hasFloor ? floorY : Mathf.Min(lShoe.y, rShoe.y) - s * SoleDrop;
@@ -1461,9 +1438,22 @@ namespace FamilyAdventure.Presentation
             shadowTr.localScale = new Vector3(s * 1.15f * shadowScaleHint, s * .42f * shadowScaleHint, 1f);
 
             Vector3 torsoMid = hipMid + up * (TorsoLen * .5f * s);
-            if (customAnimator != null)
+            float torsoYawDeg = smoothTorsoRot.eulerAngles.y;
+            float shownYawL = ShownFootYaw(0, hasFootYaw[0] ? footYaw[0] : torsoYawDeg + 14f, dt);
+            float shownYawR = ShownFootYaw(1, hasFootYaw[1] ? footYaw[1] : torsoYawDeg - 14f, dt);
+            if (activeCharacter == AvatarCharacter.Chibi && chibiRig != null)
             {
-                ApplyCustomHumanoid(hipMid, shoulderMid, headCenter, ls, lElbow, lWrist, rs, rElbow, rWrist, lh, lKnee, lAnkle, rh, rKnee, rAnkle, smoothTorsoRot, smoothHeadRot);
+                var rigPose = new RigPose
+                {
+                    hipMid = hipMid, torso = smoothTorsoRot, head = smoothHeadRot,
+                    ls = ls, le = lElbow, lw = lWrist, lhand = lHand, rs = rs, re = rElbow, rw = rWrist, rhand = rHand,
+                    lh = lh, lk = lKnee, la = lAnkle, rh = rh, rk = rKnee, ra = rAnkle,
+                    footYawL = shownYawL, footYawR = shownYawR, legLength = (ThighLen + ShinLen) * s,
+                };
+                chibiRig.Pose(rigPose, dt, Profile.boneSmoothing);
+                // What you see is what touches: stars and rocks test the chibi's own hands, feet and head.
+                lHand = chibiRig.HandL; rHand = chibiRig.HandR; lShoe = chibiRig.FootL; rShoe = chibiRig.FootR;
+                headCenter = chibiRig.HeadCenter;
             }
             else
             {
@@ -1480,9 +1470,8 @@ namespace FamilyAdventure.Presentation
                 PlaceArm(rightArm, rs, rElbow, rWrist, rHand, rHandDir, armR, forward, hasPalm[1] ? palmNormal[1] : Vector3.zero);
 
                 float legR = LegRadius * s;
-                float torsoYaw = smoothTorsoRot.eulerAngles.y;
-                PlaceLeg(leftLeg, lh, lKnee, lAnkle, lShoe, legR, ShownFootYaw(0, hasFootYaw[0] ? footYaw[0] : torsoYaw + 14f, dt));
-                PlaceLeg(rightLeg, rh, rKnee, rAnkle, rShoe, legR, ShownFootYaw(1, hasFootYaw[1] ? footYaw[1] : torsoYaw - 14f, dt));
+                PlaceLeg(leftLeg, lh, lKnee, lAnkle, lShoe, legR, shownYawL);
+                PlaceLeg(rightLeg, rh, rKnee, rAnkle, rShoe, legR, shownYawR);
             }
 
             // Record projected 2D canvas positions for Touches() and tests.
@@ -1547,38 +1536,6 @@ namespace FamilyAdventure.Presentation
             leg.shoeRoot.localPosition = shoe;
             leg.shoeRoot.localRotation = Quaternion.Euler(0f, shoeYawDeg, 0f);
             leg.shoeRoot.localScale = Vector3.one * (r * 2.9f);
-        }
-
-        void ApplyCustomHumanoid(Vector3 hipMid, Vector3 shoulderMid, Vector3 headCenter,
-            Vector3 ls, Vector3 lElbow, Vector3 lWrist, Vector3 rs, Vector3 rElbow, Vector3 rWrist,
-            Vector3 lh, Vector3 lKnee, Vector3 lAnkle, Vector3 rh, Vector3 rKnee, Vector3 rAnkle,
-            Quaternion torsoRot, Quaternion headRot)
-        {
-            float targetH = Vector3.Distance(hipMid, headCenter);
-            float s = Mathf.Clamp(targetH * customScale, .25f, 3f);
-            customRoot.localScale = Vector3.one * s;
-            customRoot.localPosition = hipMid;
-            customRoot.localRotation = Quaternion.Euler(0f, 180f, 0f) * torsoRot;
-
-            void AimBone(int idx, Vector3 from, Vector3 to)
-            {
-                var tr = customBones[idx];
-                if (tr == null) return;
-                Vector3 dir = to - from;
-                if (dir.sqrMagnitude < 1e-4f) return;
-                Vector3 worldDir = characterRoot.TransformDirection(dir.normalized);
-                tr.rotation = Quaternion.FromToRotation(customRestDir[idx], worldDir) * customInitRot[idx];
-            }
-
-            if (customBones[2] != null) customBones[2].rotation = characterRoot.rotation * (Quaternion.Euler(0f, 180f, 0f) * headRot) * customInitRot[2];
-            AimBone(3, ls, lElbow);
-            AimBone(4, lElbow, lWrist);
-            AimBone(5, rs, rElbow);
-            AimBone(6, rElbow, rWrist);
-            AimBone(7, lh, lKnee);
-            AimBone(8, lKnee, lAnkle);
-            AimBone(9, rh, rKnee);
-            AimBone(10, rKnee, rAnkle);
         }
 
         // Fixed-length cartoon 3D bone from `from`, pointing along (rawFrom -> rawTo).
@@ -1707,6 +1664,81 @@ namespace FamilyAdventure.Presentation
             return shownFootYaw[i];
         }
 
+        // ---- Joint limits (JointLimitProfile). Angles between bones and the body's up / back, so they hold for any
+        // model's bone axes and for a mirrored camera. ----
+
+        /// <summary>Upper arm raise (from hanging) and elbow flexion limits; the forearm never bends backwards.</summary>
+        void LimitArm(Vector3 shoulder, Vector3 up, Vector3 back, ref Vector3 elbow, ref Vector3 wrist, ref Vector3 hand)
+        {
+            var p = Profile;
+            Vector3 u = elbow - shoulder;
+            float upperLen = u.magnitude;
+            if (upperLen < 1e-5f) return;
+            if (Vector3.Angle(-up, u) > p.armRaiseMax)
+            {
+                Vector3 nu = Vector3.RotateTowards(-up, u / upperLen, p.armRaiseMax * Mathf.Deg2Rad, 0f) * upperLen;
+                Quaternion q = Quaternion.FromToRotation(u, nu);
+                Vector3 fore0 = wrist - elbow, hand0 = hand - wrist;
+                elbow = shoulder + nu; wrist = elbow + q * fore0; hand = wrist + q * hand0;
+                u = nu;
+            }
+            Vector3 f = wrist - elbow;
+            float foreLen = f.magnitude;
+            if (foreLen < 1e-5f) return;
+            Vector3 un = u / upperLen, nf = f;
+            // Bending backwards (hyperextension): drop the forearm's backward part. Not with the arm raised high,
+            // where a bent forearm really goes behind.
+            Vector3 perp = nf - un * Vector3.Dot(nf, un);
+            float backward = Vector3.Dot(perp, back);
+            if (backward > 0f && Vector3.Dot(un, up) < .5f) nf = (nf - back * backward).normalized * foreLen;
+            if (Vector3.Angle(un, nf) > p.elbowFlexMax)
+                nf = Vector3.RotateTowards(un, nf.normalized, p.elbowFlexMax * Mathf.Deg2Rad, 0f) * foreLen;
+            if ((nf - f).sqrMagnitude < 1e-12f) return;
+            Quaternion q2 = Quaternion.FromToRotation(f, nf);
+            Vector3 handOff = hand - wrist;
+            wrist = elbow + nf; hand = wrist + q2 * handOff;
+        }
+
+        /// <summary>Thigh raise (from hanging) and knee flexion limits; the shin never bends forwards.</summary>
+        void LimitLeg(Vector3 hip, Vector3 up, Vector3 back, ref Vector3 knee, ref Vector3 ankle, ref Vector3 shoe)
+        {
+            var p = Profile;
+            Vector3 t = knee - hip;
+            float thighLen = t.magnitude;
+            if (thighLen < 1e-5f) return;
+            if (Vector3.Angle(-up, t) > p.hipFlexMax)
+            {
+                Vector3 nt = Vector3.RotateTowards(-up, t / thighLen, p.hipFlexMax * Mathf.Deg2Rad, 0f) * thighLen;
+                Quaternion q = Quaternion.FromToRotation(t, nt);
+                Vector3 shin0 = ankle - knee, shoe0 = shoe - ankle;
+                knee = hip + nt; ankle = knee + q * shin0; shoe = ankle + q * shoe0;
+                t = nt;
+            }
+            Vector3 sh = ankle - knee;
+            float shinLen = sh.magnitude;
+            if (shinLen < 1e-5f) return;
+            Vector3 tn = t / thighLen, ns = sh;
+            Vector3 perp = ns - tn * Vector3.Dot(ns, tn);
+            float forwardPart = -Vector3.Dot(perp, back);
+            if (forwardPart > 0f) ns = (ns + back * forwardPart).normalized * shinLen;
+            if (Vector3.Angle(tn, ns) > p.kneeFlexMax)
+                ns = Vector3.RotateTowards(tn, ns.normalized, p.kneeFlexMax * Mathf.Deg2Rad, 0f) * shinLen;
+            if ((ns - sh).sqrMagnitude < 1e-12f) return;
+            Vector3 shoeOff = shoe - ankle;
+            ankle = knee + ns; shoe = ankle + shoeOff;
+        }
+
+        /// <summary>Head pitch / yaw / roll relative to the torso, within the profile.</summary>
+        Quaternion LimitHead(Quaternion torso, Quaternion head)
+        {
+            var p = Profile;
+            Vector3 e = (Quaternion.Inverse(torso) * head).eulerAngles;
+            float pitch = Mathf.Clamp(Mathf.DeltaAngle(0f, e.x), -p.headPitch, p.headPitch);
+            float yaw = Mathf.Clamp(Mathf.DeltaAngle(0f, e.y), -p.headYaw, p.headYaw);
+            float roll = Mathf.Clamp(Mathf.DeltaAngle(0f, e.z), -p.headRoll, p.headRoll);
+            return torso * Quaternion.Euler(pitch, yaw, roll);
+        }
+
         /// <summary>The leg's lower half is really tracked (ankle seen, or a live filtered shin).</summary>
         bool LegSeen(int side)
         {
@@ -1780,6 +1812,7 @@ namespace FamilyAdventure.Presentation
 
         void OnDestroy()
         {
+            CharacterSwitcher.Changed -= OnCharacterChanged;
             if (studioCamera != null) studioCamera.targetTexture = null;
             if (renderTexture != null)
             {

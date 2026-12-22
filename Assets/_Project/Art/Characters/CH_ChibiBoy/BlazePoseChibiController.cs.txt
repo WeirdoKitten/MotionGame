@@ -1,0 +1,203 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+/// <summary>
+/// Runtime joint-limit clamper & temporal smoother for CH_ChibiBoy (Unity Humanoid)
+/// driven by MediaPipe BlazePose (33 world landmarks).
+///
+/// Usage:
+/// 1. Import `CH_ChibiBoy_Unity.fbx` into Unity, set Rig -> Animation Type = Humanoid,
+///    Avatar Definition = Create From This Model, click Apply.
+/// 2. Attach this component to the CH_ChibiBoy GameObject (with Animator).
+/// 3. Feed BlazePose world landmarks each frame via `ApplyBlazePoseLandmarks(landmarks, visibilities)`
+///    OR let your existing BlazePose solver set bone rotations and run `LateUpdate()` here to
+///    enforce chibi rotation limits (prevents hyperextended elbows/knees & big-head clipping).
+/// </summary>
+[RequireComponent(typeof(Animator))]
+public class BlazePoseChibiController : MonoBehaviour
+{
+    [Serializable]
+    public struct BoneLimit
+    {
+        public HumanBodyBones bone;
+        public Vector3 minEulerDeg;
+        public Vector3 maxEulerDeg;
+    }
+
+    [Header("Smoothing & Confidence")]
+    [Tooltip("Minimum BlazePose landmark visibility (0..1) required to update a limb.")]
+    [Range(0f, 1f)] public float minVisibility = 0.5f;
+
+    [Tooltip("Higher = snappier response, lower = smoother against camera jitter.")]
+    [Range(1f, 30f)] public float rotationSmoothSpeed = 14f;
+
+    [Header("Chibi Ergonomic Joint Limits (Degrees, Local Space)")]
+    public bool enforceJointLimits = true;
+
+    public List<BoneLimit> jointLimits = new List<BoneLimit>
+    {
+        new BoneLimit { bone = HumanBodyBones.Spine,         minEulerDeg = new Vector3(-15, -25, -18), maxEulerDeg = new Vector3( 25,  25,  18) },
+        new BoneLimit { bone = HumanBodyBones.Chest,         minEulerDeg = new Vector3(-15, -25, -18), maxEulerDeg = new Vector3( 25,  25,  18) },
+        new BoneLimit { bone = HumanBodyBones.Neck,          minEulerDeg = new Vector3(-18, -25, -15), maxEulerDeg = new Vector3( 20,  25,  15) },
+        new BoneLimit { bone = HumanBodyBones.Head,          minEulerDeg = new Vector3(-20, -40, -18), maxEulerDeg = new Vector3( 22,  40,  18) },
+
+        new BoneLimit { bone = HumanBodyBones.LeftShoulder,  minEulerDeg = new Vector3(-12, -10, -10), maxEulerDeg = new Vector3( 18,  10,  22) },
+        new BoneLimit { bone = HumanBodyBones.LeftUpperArm,  minEulerDeg = new Vector3(-45, -70, -42), maxEulerDeg = new Vector3(115,  70,  92) },
+        new BoneLimit { bone = HumanBodyBones.LeftLowerArm,  minEulerDeg = new Vector3(  0, -60,  -8), maxEulerDeg = new Vector3(135,  75,   8) },
+        new BoneLimit { bone = HumanBodyBones.LeftHand,      minEulerDeg = new Vector3(-40, -25, -55), maxEulerDeg = new Vector3( 40,  25,  55) },
+
+        new BoneLimit { bone = HumanBodyBones.RightShoulder, minEulerDeg = new Vector3(-12, -10, -22), maxEulerDeg = new Vector3( 18,  10,  10) },
+        new BoneLimit { bone = HumanBodyBones.RightUpperArm, minEulerDeg = new Vector3(-45, -70, -92), maxEulerDeg = new Vector3(115,  70,  42) },
+        new BoneLimit { bone = HumanBodyBones.RightLowerArm, minEulerDeg = new Vector3(  0, -75,  -8), maxEulerDeg = new Vector3(135,  60,   8) },
+        new BoneLimit { bone = HumanBodyBones.RightHand,     minEulerDeg = new Vector3(-40, -25, -55), maxEulerDeg = new Vector3( 40,  25,  55) },
+
+        new BoneLimit { bone = HumanBodyBones.LeftUpperLeg,  minEulerDeg = new Vector3(-105, -35, -55), maxEulerDeg = new Vector3( 35,  35,  18) },
+        new BoneLimit { bone = HumanBodyBones.LeftLowerLeg,  minEulerDeg = new Vector3(   0, -10,  -5), maxEulerDeg = new Vector3(130,  10,   5) },
+        new BoneLimit { bone = HumanBodyBones.LeftFoot,      minEulerDeg = new Vector3( -30, -15, -18), maxEulerDeg = new Vector3( 40,  15,  18) },
+        new BoneLimit { bone = HumanBodyBones.LeftToes,      minEulerDeg = new Vector3( -35,  -5,  -8), maxEulerDeg = new Vector3( 25,   5,   8) },
+
+        new BoneLimit { bone = HumanBodyBones.RightUpperLeg, minEulerDeg = new Vector3(-105, -35, -18), maxEulerDeg = new Vector3( 35,  35,  55) },
+        new BoneLimit { bone = HumanBodyBones.RightLowerLeg, minEulerDeg = new Vector3(   0, -10,  -5), maxEulerDeg = new Vector3(130,  10,   5) },
+        new BoneLimit { bone = HumanBodyBones.RightFoot,     minEulerDeg = new Vector3( -30, -15, -18), maxEulerDeg = new Vector3( 40,  15,  18) },
+        new BoneLimit { bone = HumanBodyBones.RightToes,     minEulerDeg = new Vector3( -35,  -5,  -8), maxEulerDeg = new Vector3( 25,   5,   8) },
+    };
+
+    private Animator _animator;
+    private readonly Dictionary<HumanBodyBones, Quaternion> _restLocalRot = new();
+    private readonly Dictionary<HumanBodyBones, Quaternion> _smoothedRot = new();
+    private readonly Dictionary<HumanBodyBones, Vector3> _restWorldDir = new();
+
+    private void Awake()
+    {
+        _animator = GetComponent<Animator>();
+        CacheRestPose();
+    }
+
+    private void CacheRestPose()
+    {
+        foreach (var lim in jointLimits)
+        {
+            var t = _animator.GetBoneTransform(lim.bone);
+            if (t == null) continue;
+            _restLocalRot[lim.bone] = t.localRotation;
+            _smoothedRot[lim.bone] = t.localRotation;
+        }
+
+        CacheSegmentDir(HumanBodyBones.LeftUpperArm,  HumanBodyBones.LeftLowerArm);
+        CacheSegmentDir(HumanBodyBones.LeftLowerArm,  HumanBodyBones.LeftHand);
+        CacheSegmentDir(HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm);
+        CacheSegmentDir(HumanBodyBones.RightLowerArm, HumanBodyBones.RightHand);
+        CacheSegmentDir(HumanBodyBones.LeftUpperLeg,  HumanBodyBones.LeftLowerLeg);
+        CacheSegmentDir(HumanBodyBones.LeftLowerLeg,  HumanBodyBones.LeftFoot);
+        CacheSegmentDir(HumanBodyBones.RightUpperLeg, HumanBodyBones.RightLowerLeg);
+        CacheSegmentDir(HumanBodyBones.RightLowerLeg, HumanBodyBones.RightFoot);
+        CacheSegmentDir(HumanBodyBones.Spine,         HumanBodyBones.Chest);
+        CacheSegmentDir(HumanBodyBones.Chest,         HumanBodyBones.Neck);
+    }
+
+    private void CacheSegmentDir(HumanBodyBones fromBone, HumanBodyBones toBone)
+    {
+        var a = _animator.GetBoneTransform(fromBone);
+        var b = _animator.GetBoneTransform(toBone);
+        if (a != null && b != null)
+            _restWorldDir[fromBone] = (b.position - a.position).normalized;
+    }
+
+    /// <summary>
+    /// Drive limb rotations from MediaPipe BlazePose 33 world landmarks (in Unity space: +Y up, +Z forward).
+    /// Uses direction retargeting (NOT raw positions) so chibi proportions never stretch!
+    /// </summary>
+    public void ApplyBlazePoseLandmarks(Vector3[] lm, float[] vis)
+    {
+        if (lm == null || lm.Length < 33) return;
+
+        // Torso / Spine midpoint: hips(23,24) -> shoulders(11,12)
+        if (VisOk(vis, 11, 12, 23, 24))
+        {
+            Vector3 hipMid = 0.5f * (lm[23] + lm[24]);
+            Vector3 shMid  = 0.5f * (lm[11] + lm[12]);
+            AimBone(HumanBodyBones.Spine, (shMid - hipMid).normalized, 0.5f);
+            AimBone(HumanBodyBones.Chest, (shMid - hipMid).normalized, 0.5f);
+        }
+
+        // Arms (BlazePose 11->13->15 left, 12->14->16 right)
+        AimSegment(HumanBodyBones.LeftUpperArm,  lm, vis, 11, 13);
+        AimSegment(HumanBodyBones.LeftLowerArm,  lm, vis, 13, 15);
+        AimSegment(HumanBodyBones.RightUpperArm, lm, vis, 12, 14);
+        AimSegment(HumanBodyBones.RightLowerArm, lm, vis, 14, 16);
+
+        // Legs (BlazePose 23->25->27 left, 24->26->28 right)
+        AimSegment(HumanBodyBones.LeftUpperLeg,  lm, vis, 23, 25);
+        AimSegment(HumanBodyBones.LeftLowerLeg,  lm, vis, 25, 27);
+        AimSegment(HumanBodyBones.RightUpperLeg, lm, vis, 24, 26);
+        AimSegment(HumanBodyBones.RightLowerLeg, lm, vis, 26, 28);
+    }
+
+    private void AimSegment(HumanBodyBones bone, Vector3[] lm, float[] vis, int a, int b)
+    {
+        if (!VisOk(vis, a, b)) return;
+        Vector3 dir = (lm[b] - lm[a]).normalized;
+        if (dir.sqrMagnitude > 1e-4f)
+            AimBone(bone, dir, 1f);
+    }
+
+    private void AimBone(HumanBodyBones bone, Vector3 targetWorldDir, float weight)
+    {
+        var t = _animator.GetBoneTransform(bone);
+        if (t == null || t.parent == null || !_restWorldDir.TryGetValue(bone, out var restDir)) return;
+
+        Quaternion deltaWorld = Quaternion.FromToRotation(restDir, targetWorldDir);
+        Quaternion targetWorld = deltaWorld * transform.rotation;
+        Quaternion targetLocal = Quaternion.Inverse(t.parent.rotation) * targetWorld * _restLocalRot[bone];
+        targetLocal = Quaternion.Slerp(_restLocalRot[bone], targetLocal, weight);
+
+        float alpha = 1f - Mathf.Exp(-rotationSmoothSpeed * Time.deltaTime);
+        _smoothedRot[bone] = Quaternion.Slerp(_smoothedRot[bone], targetLocal, alpha);
+        t.localRotation = _smoothedRot[bone];
+    }
+
+    /// <summary>
+    /// Enforces chibi joint limits every frame AFTER animations or BlazePose updates.
+    /// </summary>
+    private void LateUpdate()
+    {
+        if (!enforceJointLimits) return;
+
+        foreach (var lim in jointLimits)
+        {
+            var t = _animator.GetBoneTransform(lim.bone);
+            if (t == null || !_restLocalRot.TryGetValue(lim.bone, out var restRot)) continue;
+
+            // Compute delta rotation relative to rest local pose
+            Quaternion rel = Quaternion.Inverse(restRot) * t.localRotation;
+            Vector3 e = NormalizeEuler(rel.eulerAngles);
+            e.x = Mathf.Clamp(e.x, lim.minEulerDeg.x, lim.maxEulerDeg.x);
+            e.y = Mathf.Clamp(e.y, lim.minEulerDeg.y, lim.maxEulerDeg.y);
+            e.z = Mathf.Clamp(e.z, lim.minEulerDeg.z, lim.maxEulerDeg.z);
+
+            t.localRotation = restRot * Quaternion.Euler(e);
+        }
+    }
+
+    private bool VisOk(float[] vis, params int[] ids)
+    {
+        if (vis == null) return true;
+        foreach (int id in ids)
+            if (id >= vis.Length || vis[id] < minVisibility) return false;
+        return true;
+    }
+
+    private static Vector3 NormalizeEuler(Vector3 e)
+    {
+        return new Vector3(WrapAngle(e.x), WrapAngle(e.y), WrapAngle(e.z));
+    }
+
+    private static float WrapAngle(float a)
+    {
+        a %= 360f;
+        if (a > 180f) a -= 360f;
+        if (a < -180f) a += 360f;
+        return a;
+    }
+}

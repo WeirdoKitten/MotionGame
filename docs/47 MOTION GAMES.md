@@ -44,6 +44,30 @@ Spesifikasi sumber: `docs/motion/` (GDD Star Catch, Follow the Line, Avoid the R
 - Tampilan pemain setelah mapping: selalu **Karakter 3D** (tombol pilihan di menu disembunyikan dulu; `MotionGame.UseAvatar3D = false` untuk skeleton). Pilihan: Karakter 3D (`PoseAvatar3D`, filter Kalman S² atau One Euro) atau
   **Skeleton** (`PoseSkeleton`): garis dan titik sendi tepat di posisi yang dilaporkan model (One Euro 2D, sendi yang
   melompat terlalu jauh dari induknya ditarik ke panjang tulang wajar). Karakter 2D kartun sudah dihapus.
+- **Dua karakter 3D** (tombol **Karakter: Anak / Chibi** di menu dan kiri-bawah saat main; `CharacterSwitcher.cs`,
+  tersimpan di PlayerPrefs). *Anak* = karakter lama dari bentuk dasar; *Chibi* = model `CH_ChibiBoy`
+  (`Resources/Characters/CH_ChibiBoy/`, 21 tulang humanoid). Keduanya digerakkan dari kerangka bersama yang sama
+  (filter, lantai, kunci kaki, batas sendi); hanya satu yang tampil, dan ganti karakter langsung berlaku di tengah game.
+  - Chibi (`HumanoidCharacterRig.cs`) diretarget **dengan rotasi saja**: tiap tulang lengan/kaki diputar searah tulang
+    kerangka, badan dan kepala mengikuti frame kerangka (dibagi ke Hips/Spine/Chest/Neck), kaki datar di lantai.
+    Skala diatur sekali supaya panjang kaki chibi = panjang kaki kerangka, jadi proporsi chibi tidak melar. Tiap frame
+    mulai dari rest pose chibi sendiri (disimpan saat dimuat), jadi ganti karakter berkali-kali tidak menumpuk rotasi.
+    Karena chibi menghadap kamera, sisi kiri layar menggerakkan tulang *Right* chibi (tampilan cermin, sama seperti
+    karakter lama). Sentuhan bintang/batu memakai tangan, kaki, dan kepala chibi sendiri (yang terlihat = yang kena).
+  - Import FBX: **Generic**, bukan Humanoid, karena mesh dan tulang sama-sama bernama `Head` (Unity menolak membuat
+    avatar: "Ambiguous Transform"). Avatar Humanoid dibangun saat runtime (`AvatarBuilder`) setelah mesh kembar diberi
+    nama `Head_Mesh`. Kalau model diekspor ulang dengan nama mesh unik, import boleh diganti ke Humanoid; kodenya
+    memakai avatar hasil import bila valid. Material URP Lit dibuat matte (smoothness 0,12, tanpa pantulan); tekstur
+    `tex_eye_iris`, `tex_skin_head`, `tex_shoe_upper` dipasang ulang dari folder `textures/` bila tidak ter-embed.
+  - **Batas sendi** per karakter (`JointLimitProfile`, aset yang bisa diedit di Inspector:
+    `Resources/Characters/JointLimits_Kid.asset` dan `JointLimits_Chibi.asset`). Diterapkan pada kerangka bersama
+    sebagai sudut antar tulang terhadap atas/belakang badan, bukan sumbu Euler tulang model, jadi berlaku sama untuk
+    kedua karakter, tidak bergantung sumbu ekspor Blender, dan aman untuk kamera cermin. Isi: siku 0–135° (tidak
+    menekuk balik), lengan atas maks 140° dari posisi tergantung (tidak menembus kepala), lutut 0–130° (tidak menekuk
+    ke depan), paha maks 105°, kepala pitch ±20 / yaw ±40 / roll ±18 terhadap badan, badan condong 25 / putar 25,
+    visibility minimum 0,5, smoothing rotasi tulang chibi 18/detik. Profil Anak lebih longgar (nilai lama).
+    Referensi asli: `Art/Characters/CH_ChibiBoy/joint_limits.json` dan `BlazePoseChibiController.cs.txt` (disimpan
+    sebagai .txt supaya tidak jadi driver kedua; isinya sudah diterapkan di atas).
 - Karakter 3D berdiri di **lantai**: tinggi lantai = tinggi telapak kaki terbawah, bergerak pelan (hanya diperbarui
   saat kedua kaki terdeteksi). Seluruh badan digeser sedikit (maks 0,3 panjang badan) supaya telapak terbawah tepat di
   lantai: kaki tumpu tetap menapak saat satu kaki diangkat, dan getaran pinggul tidak membuat badan naik-turun. Lompat
