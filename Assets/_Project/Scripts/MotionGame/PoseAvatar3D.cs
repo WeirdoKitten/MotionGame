@@ -113,18 +113,25 @@ namespace FamilyAdventure.Presentation
         // `boundary`; it moves only after staying outside for `hold` seconds, or at once when it is 3x outside,
         // and then glides there (time constant `glide`) instead of jumping. Used for the body root and elbows
         // (elbows relative to their shoulder). Off in the "no filter" mode so that mode shows raw tracking.
+        // The target is read through a short mean (one pose interval) so single noisy samples neither start nor
+        // prolong a glide; the glide heads for that mean and stops once it has caught up and the short mean agrees
+        // with a slow one (the target has settled). A slow, steady move therefore glides continuously, and a still
+        // target with noise stays held. Leaving by 3x the boundary starts the glide at once (fast moves).
+        const float FastMeanTime = .08f, SlowMeanTime = .4f, SettleShare = .3f;
         struct StillLock
         {
-            bool has, gliding; float outside; Vector3 held;
+            bool has, gliding; float outside; Vector3 held, fast, slow;
             public Vector3 Step(Vector3 x, float boundary, float hold, float glide, float dt)
             {
-                if (!has) { has = true; held = x; return x; }
-                float off = (x - held).magnitude;
-                if (gliding || off > boundary * 3f)
+                if (!has) { has = true; held = fast = slow = x; return x; }
+                fast = Vector3.Lerp(fast, x, 1f - Mathf.Exp(-dt / FastMeanTime));
+                slow = Vector3.Lerp(slow, x, 1f - Mathf.Exp(-dt / SlowMeanTime));
+                float off = (fast - held).magnitude;
+                if (gliding || (x - held).magnitude > boundary * 3f)
                 {
                     gliding = true; outside = 0f;
-                    held = Vector3.Lerp(held, x, 1f - Mathf.Exp(-dt / glide));
-                    if ((x - held).magnitude < boundary * .25f) gliding = false;
+                    held = Vector3.Lerp(held, fast, 1f - Mathf.Exp(-dt / glide));
+                    if ((fast - held).magnitude < boundary * SettleShare && (fast - slow).magnitude < boundary * SettleShare) gliding = false;
                 }
                 else if (off > boundary) { outside += dt; if (outside >= hold) gliding = true; }
                 else outside = 0f;
@@ -132,6 +139,46 @@ namespace FamilyAdventure.Presentation
             }
             public void Reset() { has = gliding = false; outside = 0f; }
         }
+
+        // The same still-lock for a unit direction; the boundary is an angle in degrees and the glide is a slerp.
+        struct DirLock
+        {
+            bool has, gliding; float outside; Vector3 held, fast, slow;
+            public Vector3 Step(Vector3 d, float boundaryDeg, float hold, float glide, float dt)
+            {
+                if (!has) { has = true; held = fast = slow = d; return d; }
+                fast = Vector3.Slerp(fast, d, 1f - Mathf.Exp(-dt / FastMeanTime)).normalized;
+                slow = Vector3.Slerp(slow, d, 1f - Mathf.Exp(-dt / SlowMeanTime)).normalized;
+                float off = Vector3.Angle(held, fast);
+                if (gliding || Vector3.Angle(held, d) > boundaryDeg * 3f)
+                {
+                    gliding = true; outside = 0f;
+                    held = Vector3.Slerp(held, fast, 1f - Mathf.Exp(-dt / glide)).normalized;
+                    if (Vector3.Angle(held, fast) < boundaryDeg * SettleShare && Vector3.Angle(fast, slow) < boundaryDeg * SettleShare) gliding = false;
+                }
+                else if (off > boundaryDeg) { outside += dt; if (outside >= hold) gliding = true; }
+                else outside = 0f;
+                return held;
+            }
+            public void Reset() { has = gliding = false; outside = 0f; }
+        }
+
+        // Still-lock on every bone direction after the filter (so wrists, knees, torso and head hold still too, since
+        // every joint is built from these directions). The boundary follows the bone's angular sensitivity
+        // dθ ≈ dp / L: a fixed position boundary BoneLockDist (metres) turned into an angle by the bone length, so
+        // short bones (neck, ear line) get a wider angle. Off in Raw. The research CSV records boneOut, before this.
+        const float BoneLockDist = .03f, BoneLockMinDeg = 3f, BoneLockMaxDeg = 10f, BoneLockHold = .2f, BoneLockGlide = .06f;
+        static readonly float[] BoneLengthGuess = { .26f, .24f, .26f, .24f, .40f, .38f, .40f, .38f, .50f, .34f, .18f, .14f };
+        readonly DirLock[] boneLock = new DirLock[BoneCount];
+        float BoneLockDeg(int b)
+        {
+            float len = boneNoise[b] != null && boneNoise[b].Calibrated ? boneNoise[b].Length : BoneLengthGuess[b];
+            return Mathf.Clamp(Mathf.Atan2(BoneLockDist, Mathf.Max(.05f, len)) * Mathf.Rad2Deg, BoneLockMinDeg, BoneLockMaxDeg);
+        }
+        // Palm normals are the noisiest direction (three close hand points): a wide still-lock.
+        const float PalmLockDeg = 12f, PalmLockHold = .15f, PalmLockGlide = .08f;
+        readonly DirLock[] palmLock = new DirLock[2];
+        readonly Vector3[] palmShown = new Vector3[2];
         const float RootBoundary = .04f, RootHold = .15f, RootGlide = .06f;
         const float ElbowBoundary = .045f, ElbowHold = .1f, ElbowGlide = .05f;
         StillLock rootLock, elbowLockL, elbowLockR, scaleLock;
@@ -587,6 +634,8 @@ namespace FamilyAdventure.Presentation
             bonesActive = false; lastBoneTime = -1f;
             hasFloor = false; groundShift = 0f; hipTrust = 1f;
             rootLock.Reset(); elbowLockL.Reset(); elbowLockR.Reset(); scaleLock.Reset(); refScale = 0f;
+            for (int b = 0; b < BoneCount; b++) boneLock[b].Reset();
+            palmLock[0].Reset(); palmLock[1].Reset();
             for (int e = 0; e < boneEuro.Length; e++) boneEuro[e]?.Reset();
             for (int b = 0; b < BoneCount; b++) { boneAvg[b]?.Reset(); boneHasRaw[b] = false; }
             for (int i = 0; i < PoseResult.JointCount; i++) jointAvg[i]?.Reset();
@@ -725,12 +774,29 @@ namespace FamilyAdventure.Presentation
                     ? filteredLimbs[i]
                     : Vector2.Lerp(displayLimbs[i], filteredLimbs[i], alpha);
             }
-            for (int b = 0; b < BoneCount; b++)
+            // Torso bones first (locked in stage space), then the others locked relative to that torso, so a body
+            // turn carries the arms, legs and head along and only their own small movements are held.
+            Quaternion lockTorso = Quaternion.identity;
+            for (int k = 0; k < BoneCount; k++)
             {
+                int b = k < 2 ? BoneTorsoUp + k : k - 2 < BoneTorsoUp ? k - 2 : k;
+                if (k == 2 && !(BoneLive(BoneTorsoUp) && BoneLive(BoneShoulderLine) && Frame(boneDisplay[BoneTorsoUp], boneDisplay[BoneShoulderLine], out lockTorso)))
+                    lockTorso = Quaternion.identity;
                 if (!BoneLive(b)) continue;
                 Vector3 target = boneOut[b];
                 // No extra display smoothing in Raw (shows jitter) or AvgBoundary (already glides smoothly).
                 boneDisplay[b] = snap || Filter == BoneFilterMode.Raw || avgMode || boneDisplay[b].sqrMagnitude < .5f ? target : Vector3.Slerp(boneDisplay[b], target, alpha).normalized;
+                if (!StillLocks || snap) boneLock[b].Reset();
+                if (!StillLocks) continue;
+                Quaternion parent = k < 2 ? Quaternion.identity : lockTorso;
+                Vector3 held = boneLock[b].Step(Quaternion.Inverse(parent) * boneDisplay[b], BoneLockDeg(b), BoneLockHold, BoneLockGlide, dt);
+                boneDisplay[b] = (parent * held).normalized;
+            }
+            for (int b = 0; b < BoneCount; b++) if (!BoneLive(b)) boneLock[b].Reset();
+            for (int side = 0; side < 2; side++)
+            {
+                if (!hasPalm[side] || !StillLocks || snap) palmLock[side].Reset();
+                if (hasPalm[side]) palmShown[side] = StillLocks ? palmLock[side].Step(palmNormal[side], PalmLockDeg, PalmLockHold, PalmLockGlide, dt) : palmNormal[side];
             }
             hasDisplay = true;
 
@@ -1434,8 +1500,8 @@ namespace FamilyAdventure.Presentation
                 headRoot.localScale = Vector3.one * headDia;
 
                 float armR = ArmRadius * s;
-                PlaceArm(leftArm, ls, lElbow, lWrist, lHand, lHandDir, armR, forward, hasPalm[0] ? palmNormal[0] : Vector3.zero);
-                PlaceArm(rightArm, rs, rElbow, rWrist, rHand, rHandDir, armR, forward, hasPalm[1] ? palmNormal[1] : Vector3.zero);
+                PlaceArm(leftArm, ls, lElbow, lWrist, lHand, lHandDir, armR, forward, hasPalm[0] ? palmShown[0] : Vector3.zero);
+                PlaceArm(rightArm, rs, rElbow, rWrist, rHand, rHandDir, armR, forward, hasPalm[1] ? palmShown[1] : Vector3.zero);
 
                 float legR = LegRadius * s;
                 PlaceLeg(leftLeg, lh, lKnee, lAnkle, lShoe, legR, shownYawL);
