@@ -369,6 +369,7 @@ namespace FamilyAdventure.Presentation
             // Ground shadow disc shared by both custom and built-in rigs.
             shadowTr = MakePart("Shadow", characterRoot, Avatar3DArt.Quad(), "shadow",
                 Vector3.zero, Vector3.one, Quaternion.Euler(78f, 0f, 0f));
+            shadowTr.gameObject.SetActive(false); // no ground shadow (kept for the floor position code)
 
             kidRoot = new GameObject("Kid").transform;
             kidRoot.SetParent(characterRoot, false);
@@ -1449,6 +1450,8 @@ namespace FamilyAdventure.Presentation
                     ls = ls, le = lElbow, lw = lWrist, lhand = lHand, rs = rs, re = rElbow, rw = rWrist, rhand = rHand,
                     lh = lh, lk = lKnee, la = lAnkle, rh = rh, rk = rKnee, ra = rAnkle,
                     footYawL = shownYawL, footYawR = shownYawR, legLength = (ThighLen + ShinLen) * s,
+                    // Standing height of the shared skeleton: ankle to the top of its head.
+                    figureHeight = (ThighLen + ShinLen + TorsoLen + HeadSize * .92f) * s,
                 };
                 chibiRig.Pose(rigPose, dt, Profile.boneSmoothing);
                 // What you see is what touches: stars and rocks test the chibi's own hands, feet and head.

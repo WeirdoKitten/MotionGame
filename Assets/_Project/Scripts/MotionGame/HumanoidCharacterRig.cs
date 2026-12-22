@@ -15,6 +15,7 @@ namespace FamilyAdventure.Presentation
         public Vector3 rh, rk, ra;
         public float footYawL, footYawR;     // degrees about stage up, as for the built-in shoes
         public float legLength;              // hip to ankle of the shared skeleton (stage units)
+        public float figureHeight;           // ankle to top of the head of the shared skeleton when standing
     }
 
     // A Humanoid character model posed from the shared skeleton by rotations only (retargeting): each limb bone is
@@ -63,6 +64,8 @@ namespace FamilyAdventure.Presentation
         readonly Dictionary<HumanBodyBones, Quaternion> smoothLocal = new Dictionary<HumanBodyBones, Quaternion>();
         readonly Vector3 restHips;          // Hips position in the model's root space (model units)
         readonly float restLegLength;       // hip to ankle, model units
+        readonly float restHeight;          // ankle to top of the head (hair included), model units
+        readonly Dictionary<HumanBodyBones, Vector3> frontLocal = new Dictionary<HumanBodyBones, Vector3>();
         readonly Vector3 handAxisL, handAxisR; // hand bone's pointing direction in its own space (forearm -> hand)
         bool hasSmooth;
 
@@ -130,6 +133,23 @@ namespace FamilyAdventure.Presentation
             }
             restLegLength = (Leg(HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftLowerLeg, HumanBodyBones.LeftFoot)
                            + Leg(HumanBodyBones.RightUpperLeg, HumanBodyBones.RightLowerLeg, HumanBodyBones.RightFoot)) * .5f;
+            // Height from the ankles to the top of the hair, to fit the big chibi head into the skeleton's height.
+            float top = float.MinValue;
+            foreach (var r in root.GetComponentsInChildren<Renderer>(true))
+            {
+                var b = r.bounds;
+                for (int i = 0; i < 8; i++)
+                {
+                    var corner = new Vector3((i & 1) == 0 ? b.min.x : b.max.x, (i & 2) == 0 ? b.min.y : b.max.y, (i & 4) == 0 ? b.min.z : b.max.z);
+                    top = Mathf.Max(top, root.InverseTransformPoint(corner).y);
+                }
+            }
+            var footL = Bone(HumanBodyBones.LeftFoot); var footR = Bone(HumanBodyBones.RightFoot);
+            float ankleY = footL != null && footR != null ? (root.InverseTransformPoint(footL.position).y + root.InverseTransformPoint(footR.position).y) * .5f : 0f;
+            restHeight = top > ankleY ? top - ankleY : 0f;
+            // Each arm bone's "front" (the model's +Z at rest) in its own space, to keep arms from twisting.
+            foreach (var b in new[] { HumanBodyBones.LeftUpperArm, HumanBodyBones.LeftLowerArm, HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm })
+                if (bones.TryGetValue(b, out var t)) frontLocal[b] = t.InverseTransformDirection(root.TransformDirection(Vector3.forward));
             handAxisL = HandAxis(HumanBodyBones.LeftLowerArm, HumanBodyBones.LeftHand);
             handAxisR = HandAxis(HumanBodyBones.RightLowerArm, HumanBodyBones.RightHand);
         }
@@ -226,10 +246,18 @@ namespace FamilyAdventure.Presentation
         public void Pose(in RigPose p, float dt, float smoothing)
         {
             Transform stage = Root.parent;
-            Scale = Mathf.Clamp(p.legLength / restLegLength, .01f, 1000f);
+            // The chibi is as tall as the skeleton (feet to the top of the head), so its big head stays where the
+            // skeleton's head is instead of rising off the top of the picture. Its legs are then shorter than the
+            // skeleton's: the hips go down so the supporting foot (the lower ankle) still lands where the
+            // skeleton's foot is, on the floor.
+            Scale = restHeight > 1e-4f && p.figureHeight > 0f ? p.figureHeight / restHeight : p.legLength / restLegLength;
+            Scale = Mathf.Clamp(Scale, .01f, 1000f);
+            float legRatio = p.legLength > 1e-5f ? restLegLength * Scale / p.legLength : 1f;
+            Vector3 support = p.la.y <= p.ra.y ? p.la : p.ra;
+            Vector3 hips = support + (p.hipMid - support) * legRatio;
             Root.localRotation = Face;
             Root.localScale = Vector3.one * Scale;
-            Root.localPosition = p.hipMid - Face * (restHips * Scale);
+            Root.localPosition = hips - Face * (restHips * Scale);
             foreach (var kv in restLocal) bones[kv.Key].localRotation = kv.Value;
 
             Quaternion W(Quaternion q) => stage.rotation * q * Face;
@@ -255,12 +283,44 @@ namespace FamilyAdventure.Presentation
             Frame(HumanBodyBones.Neck, Quaternion.Slerp(p.torso, p.head, .5f));
             Frame(HumanBodyBones.Head, p.head);
 
+            Vector3 bodyUp = stage.rotation * (p.torso * Vector3.up);
+            Vector3 bodyFront = W(p.torso) * Vector3.forward; // the model's front, toward the camera
+            // Arms keep their front facing the body's front (no candy-wrapper twist); arm pointing forward -> up.
+            void Untwist(HumanBodyBones b, HumanBodyBones child)
+            {
+                if (!bones.TryGetValue(b, out var t) || !bones.TryGetValue(child, out var c) || !frontLocal.TryGetValue(b, out var fl)) return;
+                Vector3 axis = c.position - t.position;
+                if (axis.sqrMagnitude < 1e-10f) return;
+                axis.Normalize();
+                Vector3 want = Vector3.ProjectOnPlane(bodyFront + bodyUp * Mathf.Max(0f, Vector3.Dot(axis, bodyFront)), axis);
+                Vector3 cur = Vector3.ProjectOnPlane(t.TransformDirection(fl), axis);
+                if (want.sqrMagnitude < 1e-6f || cur.sqrMagnitude < 1e-6f) return;
+                t.rotation = Quaternion.AngleAxis(Vector3.SignedAngle(cur, want, axis), axis) * t.rotation;
+            }
+            // Raised arms also lift the shoulder (clavicle) a little, like a real shoulder, so the upper arm turns
+            // less against the shirt and the sleeve folds less.
+            void Shoulder(HumanBodyBones shoulder, HumanBodyBones upper, Vector3 armDir)
+            {
+                if (!bones.TryGetValue(shoulder, out var s) || !bones.TryGetValue(upper, out var u) || armDir.sqrMagnitude < 1e-10f) return;
+                float lift = Mathf.Clamp((Vector3.Angle(-bodyUp, armDir) - 60f) * .35f, 0f, 30f);
+                if (lift <= 0f) return;
+                Vector3 cur = u.position - s.position;
+                if (cur.sqrMagnitude < 1e-10f) return;
+                s.rotation = Quaternion.FromToRotation(cur, Vector3.RotateTowards(cur, bodyUp * cur.magnitude, lift * Mathf.Deg2Rad, 0f)) * s.rotation;
+            }
+
             // Limbs: the model faces the camera, so the viewer-left skeleton side drives the model's Right bones.
+            Shoulder(HumanBodyBones.RightShoulder, HumanBodyBones.RightUpperArm, Dir(p.ls, p.le));
             Aim(HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm, Dir(p.ls, p.le));
+            Untwist(HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm);
             Aim(HumanBodyBones.RightLowerArm, HumanBodyBones.RightHand, Dir(p.le, p.lw));
+            Untwist(HumanBodyBones.RightLowerArm, HumanBodyBones.RightHand);
             AimHand(HumanBodyBones.RightHand, handAxisR, Dir(p.lw, p.lhand));
+            Shoulder(HumanBodyBones.LeftShoulder, HumanBodyBones.LeftUpperArm, Dir(p.rs, p.re));
             Aim(HumanBodyBones.LeftUpperArm, HumanBodyBones.LeftLowerArm, Dir(p.rs, p.re));
+            Untwist(HumanBodyBones.LeftUpperArm, HumanBodyBones.LeftLowerArm);
             Aim(HumanBodyBones.LeftLowerArm, HumanBodyBones.LeftHand, Dir(p.re, p.rw));
+            Untwist(HumanBodyBones.LeftLowerArm, HumanBodyBones.LeftHand);
             AimHand(HumanBodyBones.LeftHand, handAxisL, Dir(p.rw, p.rhand));
             Aim(HumanBodyBones.RightUpperLeg, HumanBodyBones.RightLowerLeg, Dir(p.lh, p.lk));
             Aim(HumanBodyBones.RightLowerLeg, HumanBodyBones.RightFoot, Dir(p.lk, p.la));

@@ -50,7 +50,13 @@ Spesifikasi sumber: `docs/motion/` (GDD Star Catch, Follow the Line, Avoid the R
   (filter, lantai, kunci kaki, batas sendi); hanya satu yang tampil, dan ganti karakter langsung berlaku di tengah game.
   - Chibi (`HumanoidCharacterRig.cs`) diretarget **dengan rotasi saja**: tiap tulang lengan/kaki diputar searah tulang
     kerangka, badan dan kepala mengikuti frame kerangka (dibagi ke Hips/Spine/Chest/Neck), kaki datar di lantai.
-    Skala diatur sekali supaya panjang kaki chibi = panjang kaki kerangka, jadi proporsi chibi tidak melar. Tiap frame
+    Skala diatur supaya **tinggi** chibi (pergelangan kaki sampai ujung rambut) = tinggi kerangka, jadi kepala besarnya
+    tidak keluar dari atas gambar; pinggul chibi diturunkan sesuai kakinya yang lebih pendek supaya kaki tumpu tetap
+    di lantai. Proporsi chibi tidak melar. Lengan dijaga tidak terpelintir (sisi depan lengan menghadap depan badan),
+    dan tulang bahu ikut terangkat sampai 30° saat lengan naik di atas 60°, karena lengan baju di model ini sebagian
+    juga terikat ke dada (bobot tulang bahu hampir 0), jadi lengan baju terlipat kalau hanya lengan atas yang berputar.
+    Sisa lipatan kecil di ketiak adalah bobot skinning model: perbaiki di Blender (lengan baju penuh ke UpperArm,
+    bahu dibaurkan Shoulder/Chest) untuk hasil terbaik. Tiap frame
     mulai dari rest pose chibi sendiri (disimpan saat dimuat), jadi ganti karakter berkali-kali tidak menumpuk rotasi.
     Karena chibi menghadap kamera, sisi kiri layar menggerakkan tulang *Right* chibi (tampilan cermin, sama seperti
     karakter lama). Sentuhan bintang/batu memakai tangan, kaki, dan kepala chibi sendiri (yang terlihat = yang kena).
@@ -73,7 +79,7 @@ Spesifikasi sumber: `docs/motion/` (GDD Star Catch, Follow the Line, Avoid the R
   lantai: kaki tumpu tetap menapak saat satu kaki diangkat, dan getaran pinggul tidak membuat badan naik-turun. Lompat
   jelas (kedua kaki terdeteksi, > 0,18 panjang badan di atas lantai) boleh lepas dari lantai. Kaki yang tidak terdeteksi
   berdiri lurus ke bawah (bukan ikut miring badan) dan badan hanya ditarik turun, tidak diangkat (jongkok tetap terlihat).
-  Bayangan selalu di lantai. Animasi naik-turun saat diam dihapus.
+  Bayangan di bawah karakter dimatikan (posisinya tetap dihitung). Animasi naik-turun saat diam dihapus.
 - **Kaki menapak dikunci**: kaki yang diam di lantai dikunci di tempatnya bersama arah ujung kakinya (lutut dihitung
   ulang dengan IK dua tulang). Tiap kaki punya batas ruang dan waktu: pergelangan asli harus keluar > 0,06 panjang
   badan selama ≥ 0,2 detik baru kaki pindah, lalu meluncur halus ke tempat baru (bukan loncat). Kaki terangkat atau
