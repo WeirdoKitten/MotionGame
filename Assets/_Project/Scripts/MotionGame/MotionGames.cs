@@ -8,19 +8,29 @@ namespace FamilyAdventure.Presentation
     // Rock and Jump & Duck. Specs: docs/motion. All use MotionSensor (pose model, or camera frame differencing
     // as the fallback); positions are normalized screen coordinates (u right, v up). No failure states:
     // misses only get a light cue.
+    // The mission menu has three doors, each with one purpose: Main Langsung (the four classic games), Petualangan
+    // Gerak (play the level map and what the teacher made, nothing to edit) and Game Editor (for teachers and
+    // parents: Senam Kreasi, the level editor and Rekam Gerakan).
     public sealed class MotionMissionMenu : MonoBehaviour
     {
-        public static readonly string[] Titles = { "Catch the Star", "Follow the Line", "Avoid the Rock", "Jump & Duck", KreasiStudio.Title, LevelStudio.Title };
-        // Senam Kreasi and Petualangan Gerak have no art of their own yet and borrow the star and jump backgrounds.
-        static readonly string[] Backgrounds = { "bg-star", "bg-line", "bg-rock", "bg-jump", "bg-star", LevelStudio.Background };
-        static readonly Color32[] PlateColors = { new Color32(240, 182, 64, 255), new Color32(98, 166, 66, 255), new Color32(204, 140, 76, 255), new Color32(84, 104, 196, 255), new Color32(199, 97, 158, 255), new Color32(64, 153, 140, 255) };
-        public const int Kreasi = 4, Levels = 5;
+        // The four classic games (Main Langsung).
+        public static readonly string[] Titles = { "Catch the Star", "Follow the Line", "Avoid the Rock", "Jump & Duck" };
+        static readonly string[] Backgrounds = { "bg-star", "bg-line", "bg-rock", "bg-jump" };
+        static readonly Color32[] PlateColors = { new Color32(240, 182, 64, 255), new Color32(98, 166, 66, 255), new Color32(204, 140, 76, 255), new Color32(84, 104, 196, 255) };
+        // The doors on the first page.
+        public const string QuickPlay = "Main Langsung", GameEditor = "Game Editor";
+        public static readonly string[] Doors = { QuickPlay, LevelStudio.Title, GameEditor };
+        // The tools on the Game Editor page.
+        public static readonly string[] Tools = { KreasiStudio.Title, "Editor Level", "Rekam Gerakan" };
+        static readonly Color32 Pink = new Color32(199, 97, 158, 255), Teal = new Color32(64, 153, 140, 255), Purple = new Color32(126, 98, 186, 255);
         Action closed;
-        RectTransform root;
+        RectTransform root, home, games, tools;
+        public enum Page { Home, Games, Tools }
+        public Page Shown { get; private set; }
         public MotionGame Current { get; private set; }
         // The Senam Kreasi screens (list of senam and the editor) while they are open.
         public KreasiStudio Studio { get; private set; }
-        // The level map and editor while they are open.
+        // The level map (to play) or the level editor while it is open.
         public LevelStudio Adventure { get; private set; }
         public static MotionMissionMenu Open(Action onClosed)
         {
@@ -37,58 +47,94 @@ namespace FamilyAdventure.Presentation
             // Five quick taps on the title open the researcher panel.
             var titleButton = title.transform.parent.gameObject.AddComponent<Button>(); titleButton.transition = Selectable.Transition.None;
             titleButton.onClick.AddListener(TitleTapped);
-            // All cards in one row between the margins.
-            float gap = .02f, width = (.92f - gap * (Titles.Length - 1)) / Titles.Length;
-            for (int i = 0; i < Titles.Length; i++)
-            {
-                int index = i;
-                float x0 = .04f + i * (width + gap);
-                var card = UiKit.Panel("Mission " + (i + 1), root, UiKit.Paper); UiKit.Anchor(card, x0, .2f, x0 + width, .74f);
-                var button = card.gameObject.AddComponent<Button>(); button.targetGraphic = card.GetComponent<Image>();
-                button.onClick.AddListener(() => Play(index));
-                // Picture with rounded corners, filled without stretching; the card's leaves and flowers stay on top of it.
-                var frame = UiKit.Rect("Picture frame", card); UiKit.Anchor(frame, 0, .3f, 1, 1, 12);
-                var mask = frame.gameObject.AddComponent<Image>(); mask.sprite = UiKit.Sprite(UiKit.Skin.Soft); mask.type = Image.Type.Sliced;
-                mask.pixelsPerUnitMultiplier = 2.2f; mask.raycastTarget = false;
-                frame.gameObject.AddComponent<Mask>().showMaskGraphic = false;
-                var picture = MotionUi.Fill(frame, "Picture", Backgrounds[i]); UiKit.Anchor(picture.rectTransform, 0, 0, 1, 1);
-                frame.SetSiblingIndex(0);
-                if (i == Kreasi)
-                {
-                    // A dancing figure on the borrowed background.
-                    var figure = KreasiFigure.Create(frame, "Figure", Color.white, .16f); UiKit.Anchor(figure.rectTransform, .1f, .08f, .9f, .92f);
-                    var pose = KreasiMoves.Find("angkat-dua").Icon; figure.SetPose(pose.pose, pose.active);
-                }
-                var plate = UiKit.Rect("Title plate", card);
-                // Same plate style on every card, one colour per game (star gold, line green, rock wood, moonlit blue).
-                UiKit.Plate(plate.gameObject, PlateColors[i]);
-                UiKit.Anchor(plate, .06f, .05f, .94f, .26f);
-                var name = UiKit.Label(plate, Titles[i], 30, Color.white); name.name = "Title"; UiKit.Anchor(name.rectTransform, 0, 0, 1, 1, 6);
-                name.alignment = TextAnchor.MiddleCenter; name.font = UiKit.Bold;
-                name.resizeTextForBestFit = true; name.resizeTextMinSize = 16; name.resizeTextMaxSize = 30;
-                var o = name.gameObject.AddComponent<Outline>(); o.effectColor = new Color(.25f, .14f, .05f, .85f); o.effectDistance = new Vector2(2, -2);
-                var badge = UiKit.Disc("Number", card); badge.anchorMin = badge.anchorMax = new Vector2(.12f, .9f); badge.sizeDelta = new Vector2(64, 64);
-                var n = UiKit.Label(badge, (i + 1).ToString(), 34, Color.white); UiKit.Anchor(n.rectTransform, 0, 0, 1, 1); n.alignment = TextAnchor.MiddleCenter; n.font = UiKit.Bold;
-            }
+
+            home = Page_("Home");
+            Card(home, "Door 1", 0, 3, QuickPlay, "bg-star", PlateColors[0], ShowGames);
+            Card(home, "Door 2", 1, 3, LevelStudio.Title, LevelStudio.Background, Teal, OpenAdventure);
+            Card(home, "Door 3", 2, 3, GameEditor, "bg-line", Purple, ShowTools, figure: true);
             // Closing the whole app needs a one-second hold, so a child's stray tap does not end it.
-            MotionUi.HoldClose(root, Close);
+            MotionUi.HoldClose(home, Close);
             // Development settings (also on the researcher panel). The 3D character is the default; the skeleton view
             // (MotionGame.UseAvatar3D = false) is kept in code, its button hidden.
-            var model = UiKit.Button(root, ModelName(MotionSensor.PreferredModel), () => { }, false, 60); model.name = "Model";
+            var model = UiKit.Button(home, ModelName(MotionSensor.PreferredModel), () => { }, false, 60); model.name = "Model";
             UiKit.Anchor((RectTransform)model.transform, .05f, .05f, .33f, .14f);
             var modelLabel = model.GetComponentInChildren<Text>();
             model.onClick.AddListener(() => { CycleModel(); modelLabel.text = ModelName(MotionSensor.PreferredModel); });
-            var filterBtn = UiKit.Button(root, FilterName(PoseAvatar3D.Filter), () => { }, false, 60); filterBtn.name = "FilterMode";
+            var filterBtn = UiKit.Button(home, FilterName(PoseAvatar3D.Filter), () => { }, false, 60); filterBtn.name = "FilterMode";
             UiKit.Anchor((RectTransform)filterBtn.transform, .36f, .05f, .64f, .14f);
             var filterLabel = filterBtn.GetComponentInChildren<Text>();
             ShowFilter(filterLabel, PoseAvatar3D.Filter);
             filterBtn.onClick.AddListener(() => { CycleFilter(); ShowFilter(filterLabel, PoseAvatar3D.Filter); });
             // Character: the original kid or CH_ChibiBoy (CharacterSwitcher, also in every game's HUD).
-            var character = CharacterSwitcher.CreateButton(root, 60);
+            var character = CharacterSwitcher.CreateButton(home, 60);
             UiKit.Anchor((RectTransform)character.transform, .67f, .05f, .95f, .14f);
             // Labels follow changes made on the researcher panel.
             labels = new[] { modelLabel, filterLabel };
+
+            games = Page_("Games");
+            for (int i = 0; i < Titles.Length; i++) { int index = i; Card(games, "Mission " + (i + 1), i, Titles.Length, Titles[i], Backgrounds[i], PlateColors[i], () => Play(index)); }
+            BackTo(games, "Pilih permainan, lalu langsung main!");
+
+            tools = Page_("Tools");
+            Card(tools, "Tool 1", 0, 3, Tools[0], "bg-star", Pink, OpenKreasi, figure: true);
+            Card(tools, "Tool 2", 1, 3, Tools[1], LevelStudio.Background, Teal, OpenLevelEditor);
+            Card(tools, "Tool 3", 2, 3, Tools[2], "bg-rock", PlateColors[2], OpenRecordings);
+            BackTo(tools, "Untuk guru dan orang tua: buat senam, susun level, atau rekam gerakan.");
+            ShowHome();
         }
+        RectTransform Page_(string name) { var r = UiKit.Rect(name, root); UiKit.Anchor(r, 0, 0, 1, 1); return r; }
+        // A sub-page: a back button to the doors and a line saying what the page is for.
+        void BackTo(RectTransform page, string what)
+        {
+            var b = UiKit.Button(page, "Kembali", ShowHome, false, 60, "previous"); b.name = "Back"; UiKit.Anchor((RectTransform)b.transform, .02f, .88f, .17f, .97f);
+            var t = UiKit.Label(page, what, 26, Color.white); UiKit.Anchor(t.rectTransform, .1f, .06f, .9f, .15f); t.alignment = TextAnchor.MiddleCenter; t.font = UiKit.Bold;
+            var o = t.gameObject.AddComponent<Outline>(); o.effectColor = new Color(.1f, .2f, .15f, .9f); o.effectDistance = new Vector2(2, -2);
+        }
+        // One card of `count` in a row between the margins: a rounded picture, a coloured title plate and a number.
+        static void Card(RectTransform page, string name, int i, int count, string title, string picture, Color32 plateColor, Action onClick, bool figure = false)
+        {
+            float gap = count > 3 ? .02f : .045f, width = (.92f - gap * (count - 1)) / count, x0 = .04f + i * (width + gap);
+            var card = UiKit.Panel(name, page, UiKit.Paper); UiKit.Anchor(card, x0, .2f, x0 + width, .74f);
+            var button = card.gameObject.AddComponent<Button>(); button.targetGraphic = card.GetComponent<Image>();
+            button.onClick.AddListener(() => onClick());
+            // Picture with rounded corners, filled without stretching; the card's leaves and flowers stay on top of it.
+            var frame = UiKit.Rect("Picture frame", card); UiKit.Anchor(frame, 0, .3f, 1, 1, 12);
+            var mask = frame.gameObject.AddComponent<Image>(); mask.sprite = UiKit.Sprite(UiKit.Skin.Soft); mask.type = Image.Type.Sliced;
+            mask.pixelsPerUnitMultiplier = 2.2f; mask.raycastTarget = false;
+            frame.gameObject.AddComponent<Mask>().showMaskGraphic = false;
+            var pic = MotionUi.Fill(frame, "Picture", picture); UiKit.Anchor(pic.rectTransform, 0, 0, 1, 1);
+            frame.SetSiblingIndex(0);
+            if (figure)
+            {
+                // A dancing figure on the borrowed background.
+                var f = KreasiFigure.Create(frame, "Figure", Color.white, .16f); UiKit.Anchor(f.rectTransform, .1f, .08f, .9f, .92f);
+                var pose = KreasiMoves.Find("angkat-dua").Icon; f.SetPose(pose.pose, pose.active);
+            }
+            var plate = UiKit.Rect("Title plate", card);
+            UiKit.Plate(plate.gameObject, plateColor);
+            UiKit.Anchor(plate, .06f, .05f, .94f, .26f);
+            var label = UiKit.Label(plate, title, 30, Color.white); label.name = "Title"; UiKit.Anchor(label.rectTransform, 0, 0, 1, 1, 6);
+            label.alignment = TextAnchor.MiddleCenter; label.font = UiKit.Bold;
+            label.resizeTextForBestFit = true; label.resizeTextMinSize = 16; label.resizeTextMaxSize = 30;
+            var o = label.gameObject.AddComponent<Outline>(); o.effectColor = new Color(.25f, .14f, .05f, .85f); o.effectDistance = new Vector2(2, -2);
+            var badge = UiKit.Disc("Number", card); badge.anchorMin = badge.anchorMax = new Vector2(.12f, .9f); badge.sizeDelta = new Vector2(64, 64);
+            var n = UiKit.Label(badge, (i + 1).ToString(), 34, Color.white); UiKit.Anchor(n.rectTransform, 0, 0, 1, 1); n.alignment = TextAnchor.MiddleCenter; n.font = UiKit.Bold;
+        }
+        public void ShowHome() => Show(Page.Home);
+        public void ShowGames() => Show(Page.Games);
+        public void ShowTools() => Show(Page.Tools);
+        void Show(Page page)
+        {
+            Shown = page;
+            home.gameObject.SetActive(page == Page.Home); games.gameObject.SetActive(page == Page.Games); tools.gameObject.SetActive(page == Page.Tools);
+        }
+        // Each screen opened from the menu brings the menu back on the same page when it closes.
+        void Reopen() => root.gameObject.SetActive(true);
+        // Petualangan Gerak to play: the level map and "Dari Guru", nothing to change.
+        public void OpenAdventure() { root.gameObject.SetActive(false); Adventure = LevelStudio.Open(transform, () => { Adventure = null; Reopen(); }, false); }
+        public void OpenKreasi() { root.gameObject.SetActive(false); Studio = KreasiStudio.Open(transform, () => { Studio = null; Reopen(); }); }
+        public void OpenLevelEditor() { root.gameObject.SetActive(false); Adventure = LevelStudio.Open(transform, () => { Adventure = null; Reopen(); }, true); }
+        public void OpenRecordings() { OpenLevelEditor(); Adventure.ShowRecordings(); }
         Text[] labels;
         void Update() { RefreshLabels(); }
         public void RefreshLabels()
@@ -147,19 +193,10 @@ namespace FamilyAdventure.Presentation
             Current = host.AddComponent<RecordingSession>();
             Current.Begin(Backgrounds[0], "Rekaman", () => { Current = null; root.gameObject.SetActive(true); });
         }
+        // One of the four classic games; afterwards the menu is back on the Main Langsung page.
         public void Play(int index)
         {
-            root.gameObject.SetActive(false);
-            if (index == Kreasi)
-            {
-                Studio = KreasiStudio.Open(transform, () => { Studio = null; root.gameObject.SetActive(true); });
-                return;
-            }
-            if (index == Levels)
-            {
-                Adventure = LevelStudio.Open(transform, () => { Adventure = null; root.gameObject.SetActive(true); });
-                return;
-            }
+            root.gameObject.SetActive(false); Show(Page.Games);
             var host = new GameObject(Titles[index]);
             host.transform.SetParent(transform, false);
             Current = index switch

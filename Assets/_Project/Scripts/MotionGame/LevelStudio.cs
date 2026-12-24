@@ -4,7 +4,9 @@ using UnityEngine;
 using UnityEngine.UI;
 namespace FamilyAdventure.Presentation
 {
-    // Petualangan Gerak: the level map and the level editor (in the game, for teachers and parents).
+    // Petualangan Gerak: the level map and the level editor (in the game, for teachers and parents). Opened to play
+    // (from the Petualangan Gerak door) it only plays: the map and "Dari Guru", the levels and senam the teacher
+    // made. Opened as the editor (from Game Editor) it also changes, restores, makes and records.
     // The map shows the built-in levels from easy to hard (each opens when the one before it is finished)
     // and the levels made here. The editor arranges pattern blocks; each block gets a difficulty and a count.
     public sealed class LevelStudio : MonoBehaviour
@@ -28,9 +30,13 @@ namespace FamilyAdventure.Presentation
         ScrollRect orderScroll;
         readonly HashSet<string> confirming = new HashSet<string>();
 
-        public static LevelStudio Open(Transform parent, Action onClosed)
+        // false: the play-only Petualangan Gerak; true: the level editor.
+        public bool EditorMode { get; private set; }
+        public const string EditorTitle = "Editor Level";
+        string Heading => EditorMode ? EditorTitle : Title;
+        public static LevelStudio Open(Transform parent, Action onClosed, bool editor)
         {
-            var studio = new GameObject(Title).AddComponent<LevelStudio>(); studio.transform.SetParent(parent, false); studio.closed = onClosed;
+            var studio = new GameObject(editor ? EditorTitle : Title).AddComponent<LevelStudio>(); studio.transform.SetParent(parent, false); studio.closed = onClosed; studio.EditorMode = editor;
             studio.root = MotionUi.Canvas(studio.transform, Title, 42);
             var back = MotionUi.Picture(studio.root, "Background", Background); back.preserveAspect = false; back.raycastTarget = true; UiKit.Anchor(back.rectTransform, 0, 0, 1, 1);
             var dim = UiKit.Panel("Dim", studio.root, new Color(.05f, .12f, .08f, .5f)); UiKit.Anchor(dim, 0, 0, 1, 1);
@@ -81,12 +87,13 @@ namespace FamilyAdventure.Presentation
         // The screen the editor and a played level go back to: the map, or the list of levels made here.
         Action back;
 
-        // 1. The map: built-in levels along a path; buttons to the levels made here and to a new level.
+        // 1. The map: built-in levels along a path. To play: a button to "Dari Guru". In the editor: buttons to the
+        // levels made here, the recordings and a new level.
         public void ShowMap()
         {
             var s = NewScreen("Map"); Editing = null; Selected = -1; Dirty = false; back = ShowMap;
-            var banner = UiKit.Banner(s, Title, 46); UiKit.Anchor((RectTransform)banner.transform.parent, .3f, .85f, .7f, .96f);
-            Lbl(s, "Mainkan level dari yang mudah sampai sulit, atau buat level sendiri.", 24, .15f, .79f, .85f, .85f, color: Color.white);
+            var banner = UiKit.Banner(s, Heading, 46); UiKit.Anchor((RectTransform)banner.transform.parent, .3f, .85f, .7f, .96f);
+            Lbl(s, EditorMode ? "Ketuk level untuk mengubahnya, atau buat level sendiri." : "Mainkan level dari yang mudah sampai sulit!", 24, .15f, .79f, .85f, .85f, color: Color.white);
             Examples = LevelLibrary.Examples();
             // The path: rows of five discs from left to right, each row joined by a line.
             int n = Examples.Count, rows = (n + PerRow - 1) / PerRow;
@@ -98,10 +105,60 @@ namespace FamilyAdventure.Presentation
             }
             for (int i = 0; i < n; i++) Node(s, i, NodeX(i % PerRow), RowY(i / PerRow));
             Listed = LevelLibrary.Saved();
-            Btn(s, $"Level buatanku ({Listed.Count})", ShowMine, .06f, .05f, .34f, .15f, false, "home");
-            Btn(s, "Rekam gerakan", () => ShowRecordings(), .36f, .05f, .64f, .15f, false, "hand");
-            Btn(s, "Buat level baru", () => Edit(new MotionLevel()), .66f, .05f, .94f, .15f, true, "check");
+            if (EditorMode)
+            {
+                Btn(s, $"Level buatanku ({Listed.Count})", ShowMine, .06f, .05f, .34f, .15f, false, "home");
+                Btn(s, "Rekam gerakan", () => ShowRecordings(), .36f, .05f, .64f, .15f, false, "hand");
+                Btn(s, "Buat level baru", () => Edit(new MotionLevel()), .66f, .05f, .94f, .15f, true, "check");
+            }
+            else Btn(s, TeacherTitle, ShowTeacher, .33f, .05f, .67f, .15f, true, "home").name = "Teacher";
             MotionUi.Close(s, Close);
+        }
+
+        // To play: what the teacher made in Game Editor, the levels and the senam, each with only "Mainkan".
+        public const string TeacherTitle = "Dari Guru";
+        public List<KreasiRoutine> Senam { get; private set; }
+        public KreasiGame SenamGame { get; private set; }
+        public void ShowTeacher()
+        {
+            var s = NewScreen("Teacher"); Editing = null; Selected = -1; Dirty = false; back = ShowTeacher;
+            Btn(s, "Peta", ShowMap, .01f, .895f, .115f, .975f, false, "previous");
+            var banner = UiKit.Banner(s, TeacherTitle, 46); UiKit.Anchor((RectTransform)banner.transform.parent, .32f, .85f, .68f, .96f);
+            Lbl(s, "Level dan senam yang disiapkan guru. Pilih satu, lalu mainkan!", 24, .15f, .79f, .85f, .85f, color: Color.white);
+            var card = UiKit.Panel("Made", s, UiKit.Paper); UiKit.Anchor(card, .12f, .06f, .88f, .78f);
+            var content = UiKit.Scroll(card);
+            Listed = LevelLibrary.Saved(); Senam = KreasiLibrary.All();
+            if (Listed.Count > 0) Section(content, "Level");
+            foreach (var level in Listed) PlayRow(content, "Level " + level.name, level.name, Info(level), () => Play(level));
+            if (Senam.Count > 0) Section(content, "Senam");
+            foreach (var r in Senam)
+                PlayRow(content, "Senam " + r.name, r.name, (r.IsExample ? "Contoh  ·  " : "") + $"{r.blocks.Count} gerakan  ·  {KreasiRoutine.Clock(new KreasiTimeline(r).Duration)}", () => PlaySenam(r));
+            MotionUi.Close(s, Close);
+        }
+        static void Section(RectTransform content, string text)
+        {
+            var t = Lbl(content, text, 28, 0, 0, 1, 1, TextAnchor.MiddleLeft, Brown); t.font = UiKit.Bold;
+            t.GetComponent<LayoutElement>().preferredHeight = 44;
+        }
+        void PlayRow(RectTransform content, string id, string name, string info, Action play)
+        {
+            var row = UiKit.Panel(id, content, new Color(.97f, .92f, .8f));
+            row.gameObject.AddComponent<LayoutElement>().preferredHeight = 84;
+            var layout = row.gameObject.AddComponent<HorizontalLayoutGroup>();
+            layout.padding = new RectOffset(12, 12, 8, 8); layout.spacing = 12; layout.childAlignment = TextAnchor.MiddleLeft;
+            layout.childControlWidth = layout.childControlHeight = true; layout.childForceExpandWidth = false; layout.childForceExpandHeight = true;
+            var text = UiKit.Rect("Text", row); var grow = text.gameObject.AddComponent<LayoutElement>(); grow.flexibleWidth = 1; grow.minWidth = 200;
+            Lbl(text, name, 26, 0, .45f, 1, 1, TextAnchor.MiddleLeft).font = UiKit.Bold;
+            Lbl(text, info, 18, 0, 0, 1, .45f, TextAnchor.MiddleLeft, Brown);
+            Wide(UiKit.Button(row, "Mainkan", play, true, 60, "play"), 190);
+        }
+        // Plays a senam; "Dari Guru" comes back when the round is over.
+        public void PlaySenam(KreasiRoutine r)
+        {
+            root.gameObject.SetActive(false);
+            var host = new GameObject(r.name); host.transform.SetParent(transform, false);
+            SenamGame = host.AddComponent<KreasiGame>(); SenamGame.Routine = r.Copy();
+            SenamGame.Begin(KreasiStudio.Background, KreasiStudio.Title, () => { SenamGame = null; root.gameObject.SetActive(true); (back ?? ShowMap)(); });
         }
         const int PerRow = 5;
         static float NodeX(int column) => .14f + column * .18f;
@@ -127,14 +184,14 @@ namespace FamilyAdventure.Presentation
             var level = Examples[i]; bool open = LevelLibrary.Open(Examples, i); int best = LevelLibrary.Best(level);
             var disc = UiKit.Disc("Level " + (i + 1), s); disc.anchorMin = disc.anchorMax = new Vector2(x, y); disc.sizeDelta = new Vector2(84, 84);
             var image = disc.GetComponent<Image>(); image.color = !open ? new Color(.55f, .55f, .55f) : best >= 0 ? new Color(1, .85f, .4f) : Color.white;
-            // A locked level can still be opened, to change it; only playing waits for the level before.
+            // A locked level can still be opened (in the editor, to change it); only playing waits for the level before.
             var button = disc.gameObject.AddComponent<Button>(); button.targetGraphic = image;
             int index = i; button.onClick.AddListener(() => ShowLevel(index));
             var number = UiKit.Label(disc, (i + 1).ToString(), 38, Color.white); UiKit.Anchor(number.rectTransform, 0, 0, 1, 1); number.alignment = TextAnchor.MiddleCenter; number.font = UiKit.Bold;
             var o = number.gameObject.AddComponent<Outline>(); o.effectColor = new Color(.25f, .14f, .05f, .85f); o.effectDistance = new Vector2(2, -2);
             var name = Lbl(s, level.name, 20, x - .09f, y - .095f, x + .09f, y - .055f, color: Color.white); name.font = UiKit.Bold;
             string state = !open ? "Terkunci" : best >= 0 ? $"Terbaik: {best} bintang" : "Belum dimainkan";
-            if (LevelLibrary.IsChanged(level)) state = "Diubah  ·  " + state;
+            if (EditorMode && LevelLibrary.IsChanged(level)) state = "Diubah  ·  " + state;
             Lbl(s, state, 16, x - .09f, y - .13f, x + .09f, y - .095f, color: new Color(1, .95f, .8f));
         }
 
@@ -153,13 +210,15 @@ namespace FamilyAdventure.Presentation
             var panel = UiKit.Panel("Panel", Shown, UiKit.Paper); UiKit.Anchor(panel, .28f, .2f, .72f, .8f);
             var title = UiKit.Banner(panel, $"Level {index + 1}", 36); UiKit.Anchor((RectTransform)title.transform.parent, .2f, .87f, .8f, 1.03f);
             Lbl(panel, level.name, 30, .05f, .74f, .95f, .85f).font = UiKit.Bold;
-            string note = Info(level) + (changed ? "  ·  diubah dari bawaan" : "");
+            string note = Info(level) + (EditorMode && changed ? "  ·  diubah dari bawaan" : "");
             Lbl(panel, note, 18, .05f, .67f, .95f, .74f, color: Brown);
             var parts = new List<string>();
             foreach (var b in level.blocks) { var k = LevelBlocks.Find(b.kind); if (k != null) parts.Add($"{k.name} ({Describe(b).Replace("  ·  ", ", ")})"); }
             Lbl(panel, string.Join("\n", parts), 18, .08f, .33f, .92f, .66f, TextAnchor.UpperLeft);
             if (!open) Lbl(panel, $"Selesaikan level {index} dulu untuk memainkannya.", 18, .05f, .27f, .95f, .33f, color: new Color(.7f, .3f, .2f));
-            var play = Btn(panel, "Mainkan", () => { HideLevel(); Play(level); }, .06f, .14f, .49f, .26f, true, "play"); play.interactable = open;
+            // To play there is only "Mainkan"; the editor can also change and restore the level.
+            var play = Btn(panel, "Mainkan", () => { HideLevel(); Play(level); }, .06f, .14f, EditorMode ? .49f : .94f, .26f, true, "play"); play.interactable = open;
+            if (!EditorMode) return;
             Btn(panel, "Ubah", () => { HideLevel(); Edit(level.Copy()); }, .51f, .14f, .94f, .26f);
             if (changed)
             {

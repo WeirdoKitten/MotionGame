@@ -188,7 +188,7 @@ namespace FamilyAdventure.PlayTests
             foreach (var frame in menu.GetComponentsInChildren<Mask>())
                 Assert.That(frame.transform.GetSiblingIndex(), Is.EqualTo(0), "Picture drawn under the ornaments");
             var titles = menu.GetComponentsInChildren<Text>().Where(t => t.name == "Title").Select(t => t.text).ToArray();
-            Assert.That(titles, Is.EqualTo(MotionMissionMenu.Titles));
+            Assert.That(titles, Is.EqualTo(MotionMissionMenu.Doors), "the first page shows the three doors");
             // Card pictures keep their proportions: the shown part of the texture has the box's aspect.
             foreach (var fill in menu.GetComponentsInChildren<AspectFill>())
             {
