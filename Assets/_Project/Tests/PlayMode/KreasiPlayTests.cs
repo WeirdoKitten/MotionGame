@@ -127,7 +127,7 @@ namespace FamilyAdventure.PlayTests
             LogAssert.ignoreFailingMessages = true; MotionSensor.AllowCamera = false;
             events = new GameObject("Events", typeof(EventSystem));
             menu = MotionMissionMenu.Open(null); yield return null;
-            menu.Play(MotionMissionMenu.Kreasi); var studio = menu.Studio;
+            menu.OpenKreasi(); var studio = menu.Studio;
             Assert.That(studio, Is.Not.Null);
             yield return null; yield return MotionGamesPlayTests.Shot("kreasi-list.png");
             Assert.That(studio.Listed.Count, Is.EqualTo(KreasiLibrary.Examples().Count), "only the examples at first");

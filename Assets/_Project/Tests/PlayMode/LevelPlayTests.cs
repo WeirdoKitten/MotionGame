@@ -18,14 +18,14 @@ namespace FamilyAdventure.PlayTests
         [SetUp] public void UseTestFolder()
         {
             folder = Path.Combine(Application.temporaryCachePath, "level-test-" + System.Guid.NewGuid().ToString("N"));
-            LevelLibrary.Folder = folder;
+            LevelLibrary.Folder = folder; KreasiLibrary.Folder = Path.Combine(folder, "senam");
             oldKey = LevelLibrary.ProgressKey; LevelLibrary.ProgressKey = "level-test-" + System.Guid.NewGuid().ToString("N") + "/";
         }
         [TearDown] public void RemoveTestFolder()
         {
             foreach (var level in LevelLibrary.Examples()) LevelLibrary.Forget(level);
             foreach (var level in LevelLibrary.Saved()) LevelLibrary.Forget(level);
-            LevelLibrary.Folder = null; LevelLibrary.ProgressKey = oldKey;
+            LevelLibrary.Folder = null; KreasiLibrary.Folder = null; LevelLibrary.ProgressKey = oldKey;
             if (Directory.Exists(folder)) Directory.Delete(folder, true);
         }
 
@@ -115,7 +115,7 @@ namespace FamilyAdventure.PlayTests
             LogAssert.ignoreFailingMessages = true; MotionSensor.AllowCamera = false;
             events = new GameObject("Events", typeof(EventSystem));
             menu = MotionMissionMenu.Open(null); yield return null;
-            menu.Play(MotionMissionMenu.Levels); var studio = menu.Adventure;
+            menu.OpenLevelEditor(); var studio = menu.Adventure;
             Assert.That(studio, Is.Not.Null);
             yield return null; yield return MotionGamesPlayTests.Shot("level-map.png");
             Assert.That(studio.Examples.Count, Is.EqualTo(LevelLibrary.Examples().Count)); Assert.That(studio.Listed, Is.Empty);
@@ -194,6 +194,57 @@ namespace FamilyAdventure.PlayTests
             Assert.That(studio.Listed.Any(l => l.name == "Pendek"), Is.True, "the map is shown again");
             studio.Close(); yield return null;
             Assert.That(menu.Adventure, Is.Null);
+        }
+
+        // The three doors keep playing and editing apart: Petualangan Gerak only plays (the map and "Dari Guru",
+        // with what the teacher made), and the editing tools are behind Game Editor.
+        [UnityTest] public IEnumerator PetualanganGerakOnlyPlaysAndGameEditorHoldsTheTools()
+        {
+            LogAssert.ignoreFailingMessages = true; MotionSensor.AllowCamera = false;
+            events = new GameObject("Events", typeof(EventSystem));
+            var made = new MotionLevel { name = "Dari Bu Guru" }; made.blocks.Add(new LevelBlock("bintang-tangan", 0, 3));
+            Assert.That(LevelLibrary.Save(made), Is.True);
+            var senam = new KreasiRoutine { name = "Senam Guru" }; senam.blocks.Add(new KreasiBlock(KreasiMoves.All[0].id, 2));
+            Assert.That(KreasiLibrary.Save(senam), Is.True);
+            menu = MotionMissionMenu.Open(null); yield return null;
+            Assert.That(menu.Shown, Is.EqualTo(MotionMissionMenu.Page.Home));
+
+            string[] Words(Component c) => c.GetComponentsInChildren<UnityEngine.UI.Text>().Select(t => t.text).ToArray();
+            string[] editing = { "Ubah", "Hapus", "Buat level baru", "Rekam gerakan", "Kembalikan ke bawaan" };
+
+            // Petualangan Gerak: the map plays and leads to "Dari Guru"; nothing on it changes a level.
+            menu.OpenAdventure(); var studio = menu.Adventure; yield return null;
+            Assert.That(studio.EditorMode, Is.False);
+            Assert.That(Words(studio).Intersect(editing), Is.Empty, "no editing on the map");
+            Assert.That(Words(studio).Any(w => w.StartsWith("Level buatanku")), Is.False);
+            studio.ShowLevel(0); yield return null;
+            Assert.That(Words(studio.Shown), Does.Contain("Mainkan")); Assert.That(Words(studio.Shown).Intersect(editing), Is.Empty);
+            studio.HideLevel();
+            studio.ShowTeacher(); yield return null; yield return MotionGamesPlayTests.Shot("dari-guru.png");
+            Assert.That(studio.Listed.Select(l => l.name), Is.EqualTo(new[] { "Dari Bu Guru" }));
+            Assert.That(studio.Senam.Any(r => r.name == "Senam Guru"), Is.True);
+            Assert.That(Words(studio).Intersect(editing), Is.Empty, "Dari Guru only plays");
+            // A senam from the teacher plays from here, and "Dari Guru" comes back after it.
+            studio.PlaySenam(studio.Senam.First(r => r.name == "Senam Guru")); yield return null;
+            Assert.That(studio.SenamGame, Is.Not.Null);
+            studio.SenamGame.Quit(); yield return null;
+            Assert.That(studio.SenamGame, Is.Null); Assert.That(Words(studio), Does.Contain(LevelStudio.TeacherTitle));
+            studio.Close(); yield return null;
+            Assert.That(menu.Adventure, Is.Null); Assert.That(menu.Shown, Is.EqualTo(MotionMissionMenu.Page.Home));
+
+            // Game Editor: Senam Kreasi, the level editor and Rekam Gerakan.
+            menu.ShowTools(); yield return null;
+            Assert.That(menu.GetComponentsInChildren<UnityEngine.UI.Button>().Count(b => b.name.StartsWith("Tool ")), Is.EqualTo(3));
+            menu.OpenLevelEditor(); yield return null;
+            Assert.That(menu.Adventure.EditorMode, Is.True); Assert.That(Words(menu.Adventure), Does.Contain("Buat level baru"));
+            menu.Adventure.Close(); yield return null;
+            Assert.That(menu.Shown, Is.EqualTo(MotionMissionMenu.Page.Tools), "back on the Game Editor page");
+            menu.OpenRecordings(); yield return null;
+            Assert.That(menu.Adventure.Recordings, Is.Not.Null, "Rekam Gerakan opens on the recordings");
+            menu.Adventure.Close(); yield return null;
+            menu.OpenKreasi(); yield return null;
+            Assert.That(menu.Studio, Is.Not.Null);
+            menu.Studio.Close(); yield return null;
         }
 
         [UnityTearDown] public IEnumerator Clean()

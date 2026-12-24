@@ -293,7 +293,7 @@ namespace FamilyAdventure.PlayTests
             LogAssert.ignoreFailingMessages = true; MotionSensor.AllowCamera = false;
             events = new GameObject("Events", typeof(EventSystem));
             menu = MotionMissionMenu.Open(null); yield return null;
-            menu.Play(MotionMissionMenu.Levels); var studio = menu.Adventure;
+            menu.OpenLevelEditor(); var studio = menu.Adventure;
             // With no recording yet, adding the block opens the recordings to make one.
             studio.Edit(new MotionLevel { name = "Pakai Rekaman" }); studio.AddBlock("rekaman"); yield return null;
             Assert.That(studio.Picking, Is.True); Assert.That(studio.Recordings, Is.Empty);
