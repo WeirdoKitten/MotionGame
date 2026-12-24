@@ -13,7 +13,7 @@ namespace FamilyAdventure.PlayTests
         GameObject events;
         MotionMissionMenu menu;
         // Batch mode never reaches end of frame, so overlay canvases are drawn through a temporary camera.
-        static IEnumerator Shot(string name)
+        internal static IEnumerator Shot(string name)
         {
             yield return null;
             var cameraObject = new GameObject("Shot camera"); var shotCamera = cameraObject.AddComponent<Camera>();
@@ -56,7 +56,7 @@ namespace FamilyAdventure.PlayTests
 
             menu = MotionMissionMenu.Open(null);
             yield return null; yield return Shot("motion-missions.png");
-            Assert.That(menu.GetComponentsInChildren<UnityEngine.UI.Button>().Count(b => b.name.StartsWith("Mission ")), Is.EqualTo(4));
+            Assert.That(menu.GetComponentsInChildren<UnityEngine.UI.Button>().Count(b => b.name.StartsWith("Mission ")), Is.EqualTo(6));
 
             // 1. Catch the Star: moving on the star catches it.
             menu.Play(0); var star = (StarCatchGame)menu.Current;
@@ -213,6 +213,316 @@ namespace FamilyAdventure.PlayTests
             Assert.That(Mathf.Abs(value - 450), Is.LessThan(1), "Jitter of 2 px is damped");
             for (int i = 0; i < 5; i++) { t += 1 / 30f; value = filter.Filter(550, t); }
             Assert.That(value, Is.GreaterThan(530), "A fast 100 px move is followed within 5 frames");
+        }
+
+        [UnityTest] public IEnumerator PoseSkeleton_TracksFullBodyAndClampsOutliers()
+        {
+            var canvasGo = new GameObject("AvatarCanvas", typeof(RectTransform), typeof(Canvas), typeof(UnityEngine.UI.CanvasScaler));
+            var canvas = canvasGo.GetComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            var scaler = canvasGo.GetComponent<UnityEngine.UI.CanvasScaler>();
+            scaler.uiScaleMode = UnityEngine.UI.CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1440, 900);
+            var avatar = PoseSkeleton.Create(canvasGo.transform);
+
+            var pose = new PoseResult { found = true };
+            void SetStanding()
+            {
+                pose.Clear(); pose.found = true;
+                void J(PoseJoint j, float x, float y) { pose.joints[(int)j] = new Vector2(x, y); pose.jointSeen[(int)j] = true; }
+                J(PoseJoint.Nose, .5f, .78f);
+                J(PoseJoint.LeftEar, .46f, .79f); J(PoseJoint.RightEar, .54f, .79f);
+                J(PoseJoint.LeftShoulder, .43f, .65f); J(PoseJoint.RightShoulder, .57f, .65f);
+                J(PoseJoint.LeftElbow, .39f, .52f); J(PoseJoint.RightElbow, .61f, .52f);
+                J(PoseJoint.LeftWrist, .37f, .40f); J(PoseJoint.RightWrist, .63f, .40f);
+                J(PoseJoint.LeftHip, .45f, .45f); J(PoseJoint.RightHip, .55f, .45f);
+                J(PoseJoint.LeftKnee, .45f, .28f); J(PoseJoint.RightKnee, .55f, .28f);
+                J(PoseJoint.LeftAnkle, .45f, .12f); J(PoseJoint.RightAnkle, .55f, .12f);
+                pose.limbs[PoseResult.LeftHand] = new Vector2(.36f, .38f); pose.seen[PoseResult.LeftHand] = true;
+                pose.limbs[PoseResult.RightHand] = new Vector2(.64f, .38f); pose.seen[PoseResult.RightHand] = true;
+                pose.hips = new Vector2(.5f, .45f);
+            }
+
+            float t = .1f;
+            SetStanding();
+            for (int i = 0; i < 6; i++) { t += 1 / 60f; avatar.ApplyPose(pose, t, 1 / 60f); yield return null; }
+
+            Assert.That(avatar.HasLivePose, Is.True);
+            Assert.That(avatar.HeadPosition.y, Is.GreaterThan(avatar.TorsoPosition.y));
+            Assert.That(float.IsNaN(avatar.HeadPosition.x) || float.IsNaN(avatar.HeadPosition.y), Is.False);
+
+            // Touch follows the drawn hands: on the hand counts, far away from every hand and shoe does not.
+            var avatarSize = ((RectTransform)avatar.transform).rect.size;
+            Vector2 Uv(Vector2 canvasPos) => new Vector2(canvasPos.x / avatarSize.x, canvasPos.y / avatarSize.y);
+            Assert.That(avatar.Touches(Uv(avatar.LeftHandPosition), 10f), Is.True, "Touch on the drawn hand");
+            Assert.That(avatar.Touches(new Vector2(.95f, .95f), 10f), Is.False, "No touch far from the skeleton");
+            // Head sits on the body: no floating gap between the head and the torso.
+            Assert.That(Vector2.Distance(avatar.HeadPosition, avatar.TorsoPosition), Is.LessThan(avatarSize.y * .35f));
+
+            // Raise both hands above the torso and confirm the avatar hands track upward.
+            pose.joints[(int)PoseJoint.LeftElbow] = new Vector2(.38f, .72f);
+            pose.joints[(int)PoseJoint.RightElbow] = new Vector2(.62f, .72f);
+            pose.joints[(int)PoseJoint.LeftWrist] = new Vector2(.36f, .86f);
+            pose.joints[(int)PoseJoint.RightWrist] = new Vector2(.64f, .86f);
+            pose.limbs[PoseResult.LeftHand] = new Vector2(.36f, .89f);
+            pose.limbs[PoseResult.RightHand] = new Vector2(.64f, .89f);
+            for (int i = 0; i < 30; i++) { t += 1 / 60f; avatar.ApplyPose(pose, t, 1 / 60f); yield return null; }
+
+            Assert.That(avatar.LeftHandPosition.y, Is.GreaterThan(avatar.TorsoPosition.y));
+            Assert.That(avatar.RightHandPosition.y, Is.GreaterThan(avatar.TorsoPosition.y));
+
+            // Feed an extreme outlier right hand and hide legs past the hold window.
+            pose.joints[(int)PoseJoint.RightWrist] = new Vector2(5f, 5f);
+            pose.limbs[PoseResult.RightHand] = new Vector2(5f, 5f);
+            pose.jointSeen[(int)PoseJoint.LeftKnee] = false;
+            pose.jointSeen[(int)PoseJoint.RightKnee] = false;
+            pose.jointSeen[(int)PoseJoint.LeftAnkle] = false;
+            pose.jointSeen[(int)PoseJoint.RightAnkle] = false;
+            for (int i = 0; i < 50; i++) { t += 1 / 60f; avatar.ApplyPose(pose, t, 1 / 60f); yield return null; }
+
+            float torsoToHead = Vector2.Distance(avatar.HeadPosition, avatar.TorsoPosition);
+            Assert.That(float.IsNaN(avatar.RightHandPosition.x) || float.IsInfinity(avatar.RightHandPosition.x), Is.False);
+            Assert.That(Vector2.Distance(avatar.RightHandPosition, avatar.TorsoPosition), Is.LessThan(torsoToHead * 6f));
+
+            Object.Destroy(canvasGo);
+            yield return null;
+        }
+
+        [UnityTest] public IEnumerator PoseAvatar3D_TracksFullBodyWithDepthAndClampsOutliers()
+        {
+            var canvasGo = new GameObject("Avatar3DCanvas", typeof(RectTransform), typeof(Canvas), typeof(UnityEngine.UI.CanvasScaler));
+            var canvas = canvasGo.GetComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            var scaler = canvasGo.GetComponent<UnityEngine.UI.CanvasScaler>();
+            scaler.uiScaleMode = UnityEngine.UI.CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1440, 900);
+            var avatar = PoseAvatar3D.Create(canvasGo.transform);
+
+            var pose = new PoseResult { found = true };
+            void SetStanding()
+            {
+                pose.Clear(); pose.found = true;
+                void J(PoseJoint j, float x, float y, float z = 0f) { pose.joints[(int)j] = new Vector2(x, y); pose.jointZ[(int)j] = z; pose.jointSeen[(int)j] = true; }
+                J(PoseJoint.Nose, .5f, .78f, -.08f);
+                J(PoseJoint.LeftEar, .46f, .79f, .02f); J(PoseJoint.RightEar, .54f, .79f, .02f);
+                J(PoseJoint.LeftShoulder, .43f, .65f, -.03f); J(PoseJoint.RightShoulder, .57f, .65f, .03f);
+                J(PoseJoint.LeftElbow, .39f, .52f, -.05f); J(PoseJoint.RightElbow, .61f, .52f, -.02f);
+                J(PoseJoint.LeftWrist, .37f, .40f, -.10f); J(PoseJoint.RightWrist, .63f, .40f, -.08f);
+                J(PoseJoint.LeftHip, .45f, .45f); J(PoseJoint.RightHip, .55f, .45f);
+                J(PoseJoint.LeftKnee, .45f, .28f, -.06f); J(PoseJoint.RightKnee, .55f, .28f, -.06f);
+                J(PoseJoint.LeftAnkle, .45f, .12f, .02f); J(PoseJoint.RightAnkle, .55f, .12f, .02f);
+                pose.limbs[PoseResult.LeftHand] = new Vector2(.36f, .38f); pose.seen[PoseResult.LeftHand] = true;
+                pose.limbs[PoseResult.RightHand] = new Vector2(.64f, .38f); pose.seen[PoseResult.RightHand] = true;
+                pose.hips = new Vector2(.5f, .45f);
+            }
+
+            float t = .1f;
+            SetStanding();
+            for (int i = 0; i < 6; i++) { t += 1 / 60f; avatar.ApplyPose(pose, t, 1 / 60f); yield return null; }
+
+            Assert.That(avatar.Texture, Is.Not.Null);
+            Assert.That(avatar.HasLivePose, Is.True);
+            Assert.That(avatar.HeadPosition.y, Is.GreaterThan(avatar.TorsoPosition.y));
+            Assert.That(float.IsNaN(avatar.HeadPosition.x) || float.IsNaN(avatar.HeadPosition.y), Is.False);
+
+            var avatarSize = ((RectTransform)avatar.transform).rect.size;
+            if (avatarSize.x <= 1f) avatarSize = new Vector2(1440, 900);
+            Vector2 Uv(Vector2 canvasPos) => new Vector2(canvasPos.x / avatarSize.x, canvasPos.y / avatarSize.y);
+            Assert.That(avatar.Touches(Uv(avatar.LeftHandPosition), 10f), Is.True, "3D touch on the drawn hand");
+            Assert.That(avatar.Touches(new Vector2(.95f, .95f), 10f), Is.False, "No 3D touch far from the character");
+            Assert.That(Vector2.Distance(avatar.HeadPosition, avatar.TorsoPosition), Is.LessThan(avatarSize.y * .35f));
+
+            // Raise both hands above the torso and verify 3D hands follow upward.
+            pose.joints[(int)PoseJoint.LeftElbow] = new Vector2(.38f, .72f);
+            pose.joints[(int)PoseJoint.RightElbow] = new Vector2(.62f, .72f);
+            pose.joints[(int)PoseJoint.LeftWrist] = new Vector2(.36f, .86f);
+            pose.joints[(int)PoseJoint.RightWrist] = new Vector2(.64f, .86f);
+            pose.limbs[PoseResult.LeftHand] = new Vector2(.36f, .89f);
+            pose.limbs[PoseResult.RightHand] = new Vector2(.64f, .89f);
+            for (int i = 0; i < 30; i++) { t += 1 / 60f; avatar.ApplyPose(pose, t, 1 / 60f); yield return null; }
+
+            Assert.That(avatar.LeftHandPosition.y, Is.GreaterThan(avatar.TorsoPosition.y));
+            Assert.That(avatar.RightHandPosition.y, Is.GreaterThan(avatar.TorsoPosition.y));
+
+            // Feed extreme 3D outlier wrist + missing legs past the hold window.
+            pose.joints[(int)PoseJoint.RightWrist] = new Vector2(5f, 5f);
+            pose.jointZ[(int)PoseJoint.RightWrist] = 10f;
+            pose.limbs[PoseResult.RightHand] = new Vector2(5f, 5f);
+            pose.jointSeen[(int)PoseJoint.LeftKnee] = false;
+            pose.jointSeen[(int)PoseJoint.RightKnee] = false;
+            pose.jointSeen[(int)PoseJoint.LeftAnkle] = false;
+            pose.jointSeen[(int)PoseJoint.RightAnkle] = false;
+            for (int i = 0; i < 50; i++) { t += 1 / 60f; avatar.ApplyPose(pose, t, 1 / 60f); yield return null; }
+
+            float torsoToHead = Vector2.Distance(avatar.HeadPosition, avatar.TorsoPosition);
+            Assert.That(float.IsNaN(avatar.RightHandPosition.x) || float.IsInfinity(avatar.RightHandPosition.x), Is.False);
+            Assert.That(Vector2.Distance(avatar.RightHandPosition, avatar.TorsoPosition), Is.LessThan(torsoToHead * 6f));
+
+            avatar.SetExpression(AvatarExpression.Happy, .5f);
+            Assert.That(avatar.CurrentExpression, Is.EqualTo(AvatarExpression.Happy));
+
+            Object.Destroy(canvasGo);
+            yield return null;
+            Assert.That(GameObject.Find("Avatar3DStage"), Is.Null, "3D studio cleans up on destroy");
+        }
+
+        [UnityTest] public IEnumerator CameraPreview_ShowsInCalibrationAndHidesInPlayWhenPoseActive()
+        {
+            var previousModel = MotionSensor.PreferredModel;
+            Texture2D dummyTex = null;
+            try
+            {
+                LogAssert.ignoreFailingMessages = true; MotionSensor.AllowCamera = false;
+                MotionSensor.PreferredModel = PoseModelKind.BlazePose;
+                events = new GameObject("Events", typeof(EventSystem));
+
+                menu = MotionMissionMenu.Open(null);
+                yield return null;
+                menu.Play(0);
+                var star = (StarCatchGame)menu.Current;
+                yield return null;
+
+                star.Sensor.UsePointer = false;
+                star.Sensor.UseModel(PoseModelKind.BlazePose);
+                dummyTex = new Texture2D(4, 4);
+                star.SetPreviewTexture(dummyTex);
+                // Before any pose is seen the silhouette already has its full size, and its feet stay above the still bar.
+                yield return null; yield return null;
+                float feet = star.Shape.TemplateToScreen01(new Vector2(720, 30)).y, top = star.Shape.TemplateToScreen01(new Vector2(720, 830)).y;
+                Assert.That(top - feet, Is.EqualTo(.8f).Within(.02f), "Full-size silhouette from the first frames");
+                Assert.That(feet, Is.GreaterThan(.07f), "Silhouette feet clear of the still bar");
+
+                // A child in the mapping T-pose: joints placed where the silhouette expects them on screen.
+                void SetJoint(PoseJoint j, float u, float v) { star.Sensor.Pose.jointSeen[(int)j] = true; star.Sensor.Pose.joints[(int)j] = new Vector2(u, v); }
+                void Fit(PoseJoint j)
+                {
+                    var uv = star.ScreenToCamera(star.Shape.TemplateToScreen01(CalibrationGuide.TemplateJoint(j)));
+                    SetJoint(j, uv.x, uv.y);
+                }
+                void RefreshPose()
+                {
+                    star.Sensor.Pose.found = true;
+                    for (int k = 0; k < PoseResult.JointCount; k++) Fit((PoseJoint)k);
+                    star.Sensor.Pose.hips = (star.Sensor.Pose.joints[(int)PoseJoint.LeftHip] + star.Sensor.Pose.joints[(int)PoseJoint.RightHip]) * .5f;
+                    star.Sensor.PoseSeenAt = Time.unscaledTime;
+                }
+
+                RefreshPose();
+                yield return null;
+                Assert.That(star.State, Is.EqualTo(MotionGame.Phase.Calibrate));
+                Assert.That(star.CameraAlpha, Is.GreaterThan(.45f));
+                Assert.That(star.AvatarAlpha, Is.EqualTo(0f), "No character while mapping");
+                Assert.That(star.HudVisible, Is.False, "No timer or score while mapping");
+                Assert.That(star.PlayAreaVisible, Is.False, "No game pieces while mapping");
+
+                // Arms hanging down: the silhouette does not fit, so the still timer never runs and the hint says why.
+                for (float t = 0; t < 1.5f; t += Time.unscaledDeltaTime)
+                {
+                    RefreshPose();
+                    // Left arm hanging next to the body.
+                    var hang = star.ScreenToCamera(star.Shape.TemplateToScreen01(new Vector2(610, 470)));
+                    var hand = star.ScreenToCamera(star.Shape.TemplateToScreen01(new Vector2(605, 360)));
+                    SetJoint(PoseJoint.LeftElbow, hang.x, hang.y); SetJoint(PoseJoint.LeftWrist, hand.x, hand.y);
+                    yield return null;
+                }
+                Assert.That(star.State, Is.EqualTo(MotionGame.Phase.Calibrate));
+                Assert.That(star.PoseFits, Is.False);
+                Assert.That(star.Shape.PartFits(CalibrationGuide.Part.LeftArm), Is.False);
+                Assert.That(star.Shape.PartFits(CalibrationGuide.Part.RightArm), Is.True);
+                // The fill shows it too: white and faint on the arm that does not fit, green and stronger on the one that does.
+                var leftFill = star.Shape.FillColor(CalibrationGuide.Part.LeftArm); var rightFill = star.Shape.FillColor(CalibrationGuide.Part.RightArm);
+                Assert.That(leftFill.a, Is.EqualTo(CalibrationGuide.IdleFillAlpha).Within(.02f));
+                Assert.That(leftFill.g, Is.EqualTo(1f).Within(.02f)); Assert.That(leftFill.r, Is.EqualTo(1f).Within(.02f));
+                Assert.That(rightFill.a, Is.GreaterThan(CalibrationGuide.IdleFillAlpha + .05f));
+                Assert.That(rightFill.r, Is.LessThan(.6f), "Fitting part filled green");
+                Assert.That(star.Shape.Hint, Does.Contain("pesawat"));
+                Assert.That(star.Calibration, Is.Zero);
+                Assert.That(star.StillBarVisible, Is.False, "No progress bar before the child fits the guide");
+
+                // Pose lost (sitting down, too close): the still timer must not run on camera stillness alone.
+                for (float t = 0; t < 1.5f; t += Time.unscaledDeltaTime) yield return null;
+                Assert.That(star.Sensor.PoseActive, Is.False);
+                Assert.That(star.PoseFits, Is.False);
+                Assert.That(star.Calibration, Is.Zero, "No progress without a pose");
+                Assert.That(star.StillBarVisible, Is.False);
+                Assert.That(star.Shape.Hint, Does.Contain("seluruh badanmu"));
+
+                for (float t = 0; t < 12f && star.State != MotionGame.Phase.Play; t += Time.unscaledDeltaTime)
+                {
+                    RefreshPose();
+                    yield return null;
+                }
+                Assert.That(star.State, Is.EqualTo(MotionGame.Phase.Play));
+
+                for (float t = 0; t < .7f; t += Time.unscaledDeltaTime) { RefreshPose(); yield return null; }
+                Assert.That(star.CameraAlpha, Is.LessThan(.05f), "Camera hides in play once pose is active");
+                Assert.That(star.Avatar.gameObject.activeInHierarchy, Is.True);
+                Assert.That(star.AvatarAlpha, Is.GreaterThan(.95f), "Character shown after mapping");
+                Assert.That(star.HudVisible, Is.True, "Timer and score shown in play");
+                Assert.That(star.PlayAreaVisible, Is.True, "Game pieces shown in play");
+                Assert.That(star.BackgroundBlur, Is.GreaterThan(.95f), "Background blurred while playing");
+
+                // Pose lost during play: the camera stays hidden and the character keeps playing.
+                for (float t = 0; t < 2.5f; t += Time.unscaledDeltaTime) yield return null;
+                Assert.That(star.CameraAlpha, Is.LessThan(.05f), "Camera stays hidden when pose is lost");
+                Assert.That(star.Avatar.gameObject.activeInHierarchy, Is.True, "Avatar stays visible when pose is lost");
+
+                // Camera-motion fallback (no pose model): still no camera picture in play, avatar still shown.
+                star.Sensor.UseModel(null);
+                for (float t = 0; t < .7f; t += Time.unscaledDeltaTime) yield return null;
+                Assert.That(star.CameraAlpha, Is.LessThan(.05f), "Camera hidden in play without a pose model");
+                Assert.That(star.Avatar.gameObject.activeInHierarchy, Is.True, "Avatar shown without a pose model");
+
+                // Result screen: the scene is shown sharp again.
+                star.EndNow();
+                for (float t = 0; t < 1f; t += Time.unscaledDeltaTime) yield return null;
+                Assert.That(star.State, Is.EqualTo(MotionGame.Phase.Done));
+                Assert.That(star.BackgroundBlur, Is.LessThan(.05f), "Sharp background on the result screen");
+                star.Quit();
+                yield return null;
+                menu.Close();
+                yield return null;
+            }
+            finally
+            {
+                MotionSensor.PreferredModel = previousModel;
+                if (dummyTex != null) Object.Destroy(dummyTex);
+            }
+        }
+
+        [UnityTest] public IEnumerator MappingShowsTheWholeCameraPictureUncropped()
+        {
+            LogAssert.ignoreFailingMessages = true; MotionSensor.AllowCamera = false;
+            events = new GameObject("Events", typeof(EventSystem));
+            menu = MotionMissionMenu.Open(null);
+            yield return null;
+            menu.Play(0);
+            var game = menu.Current;
+            var tex = new Texture2D(64, 48); // a 4:3 camera
+            try
+            {
+                game.SetPreviewTexture(tex);
+                yield return null; yield return null;
+                var area = game.CameraArea;
+                var screen = ((RectTransform)game.Shape.Root).rect.size;
+                // Whole picture, own aspect, centred, touching two opposite screen edges (no crop, no stretch).
+                Assert.That(area.width * screen.x / (area.height * screen.y), Is.EqualTo(4f / 3f).Within(.01f));
+                Assert.That(Mathf.Max(area.width, area.height), Is.EqualTo(1f).Within(1e-4f));
+                Assert.That(area.center.x, Is.EqualTo(.5f).Within(1e-4f)); Assert.That(area.center.y, Is.EqualTo(.5f).Within(1e-4f));
+                var preview = game.GetComponentsInChildren<UnityEngine.UI.RawImage>().First(r => r.name == "Camera");
+                Assert.That(Mathf.Abs(preview.uvRect.width), Is.EqualTo(1f), "Nothing of the camera picture is cut off");
+                // Pose points map onto the shown picture and back.
+                var uv = new Vector2(.2f, .7f);
+                Assert.That(Vector2.Distance(game.ScreenToCamera(game.CameraToScreen(uv)), uv), Is.LessThan(1e-4f));
+                Assert.That(Vector2.Distance(game.CameraToScreen(Vector2.zero), area.min), Is.LessThan(1e-4f));
+                // The silhouette stays inside the picture, so every part can be reached.
+                var feet = game.Shape.TemplateToScreen01(new Vector2(720, 30)); var head = game.Shape.TemplateToScreen01(new Vector2(720, 830));
+                var hand = game.Shape.TemplateToScreen01(new Vector2(300, 610));
+                Assert.That(feet.y, Is.GreaterThanOrEqualTo(area.yMin)); Assert.That(head.y, Is.LessThanOrEqualTo(area.yMax));
+                Assert.That(hand.x, Is.GreaterThanOrEqualTo(area.xMin));
+            }
+            finally { Object.Destroy(tex); }
+            game.Quit(); yield return null;
         }
 
         [UnityTearDown] public IEnumerator Clean() { MotionSensor.AllowCamera = true; if (menu != null) Object.Destroy(menu.gameObject); Object.Destroy(events); yield return null; }

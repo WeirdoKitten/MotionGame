@@ -93,67 +93,79 @@ namespace FamilyAdventure.Presentation
     // 4. Jump and Duck: logs roll in low (jump over them) and rocks swing in on a vine at head height (duck
     // under them). The pose model's hips, knees and ankles drive JumpDuckBody; without a pose the camera
     // motion above or around the head stands in, and keys or clicks simulate the moves (testing mode).
-    public sealed class JumpDuckGame : MotionGame
+    public sealed class JumpDuckMechanic : MotionMechanic
     {
-        protected override string Instruction => "Lompat untuk rintangan bawah, merunduk untuk rintangan atas!";
-        protected override bool HandsAndFeetOnly => false;
-        public const float Travel = 2.4f, HorizonY = .65f, LowY = .14f, HighY = .75f, StartSize = .05f, EndSize = .2f;
+        public enum Kind { Mixed, JumpOnly, DuckOnly }
+        public Kind Pattern = Kind.Mixed;
+        // A recorded block sends the obstacles itself (Launch) at the times of the recording, toward where the
+        // child stands (Aim, screen x; the middle when not set).
+        public bool Scheduled;
+        public System.Func<float> Aim;
+        float X => Aim != null ? Mathf.Clamp(Aim(), .2f, .8f) : .5f;
+        public override string Instruction => Pattern == Kind.JumpOnly ? "Lompat melewati kayunya!"
+            : Pattern == Kind.DuckOnly ? "Merunduk di bawah batunya!" : "Lompat untuk rintangan bawah, merunduk untuk rintangan atas!";
+        public override string Background => "bg-jump";
+        public override bool HandsAndFeetOnly => false;
+        public const float HorizonY = .65f, LowY = .14f, HighY = .75f, StartSize = .05f, EndSize = .2f, SimulatedJump = .4f;
+        // Seconds an obstacle takes to arrive, and the time between obstacles (first and last of a round).
+        public float Travel => Pick(3f, 2.4f, 2f);
+        float FirstInterval => Pick(3.4f, 2.5f, 1.9f);
+        float LastInterval => Pick(2.8f, 1.8f, 1.4f);
         // The obstacle is judged from a little before it arrives to a little after, so a child who moves a
         // moment early or late still clears it.
-        public const float Early = .35f, Late = .25f;
-        public const float FirstInterval = 2.5f, LastInterval = 1.8f, SimulatedJump = .4f;
+        float Early => Pick(.5f, .35f, .3f);
+        float Late => Pick(.35f, .25f, .2f);
         public JumpDuckBody Body { get; } = new JumpDuckBody();
-        public int Cleared { get; private set; }
-        public int Misses { get; private set; }
         sealed class Obstacle { public Image image; public RectTransform vine; public bool high, warned; public float age; }
         readonly List<Obstacle> obstacles = new List<Obstacle>();
         Image floorPad, skyPad, marker;
         float wait, elapsed, jumpTime, duckTime, lastPose, headMotion, motionRest, lastCalibration;
-        int wave, run;
+        int run;
         bool lastHigh, poseCalibrated;
+        protected override bool Idle => obstacles.Count == 0;
 
-        protected override void Setup()
+        public override void Reset() { Body.Clear(); poseCalibrated = false; lastPose = -1; lastCalibration = 0; }
+        public override void Begin()
         {
-            obstacles.Clear(); Body.Clear(); poseCalibrated = false;
-            Cleared = Misses = 0; wave = run = 0; wait = .8f; elapsed = 0; jumpTime = duckTime = 0;
-            lastPose = -1; headMotion = motionRest = 0; lastCalibration = 0;
+            base.Begin(); obstacles.Clear();
+            run = 0; wait = .8f; elapsed = 0; jumpTime = duckTime = 0; headMotion = motionRest = 0;
             // Warning pads: the floor flashes red for a log, the sky over the head flashes yellow for a rock.
             floorPad = Pad("Floor pad", .3f, .02f, .7f, .27f);
             skyPad = Pad("Sky pad", .3f, .63f, .7f, .88f);
-            marker = Sprite("Player", "star", new Vector2(.5f, .45f), .07f); marker.color = new Color(.85f, 1, .9f, .9f);
+            marker = Game.Sprite("Player", "star", new Vector2(.5f, .45f), .07f); marker.color = new Color(.85f, 1, .9f, .9f);
         }
         Image Pad(string name, float x0, float y0, float x1, float y1)
         {
-            var pad = UiKit.Panel(name, area, Color.clear); var image = pad.GetComponent<Image>(); image.raycastTarget = false;
+            var pad = UiKit.Panel(name, Area, Color.clear); var image = pad.GetComponent<Image>(); image.raycastTarget = false;
             pad.anchorMin = new Vector2(x0, y0); pad.anchorMax = new Vector2(x1, y1); pad.offsetMin = pad.offsetMax = Vector2.zero;
             return image;
         }
 
         // Baseline: average standing hips and ankles while the child keeps still in the guide.
-        protected override void Calibrating()
+        public override void Calibrating()
         {
-            if (Calibration < lastCalibration) Body.ResetCalibration();
-            lastCalibration = Calibration;
+            if (Game.Calibration < lastCalibration) Body.ResetCalibration();
+            lastCalibration = Game.Calibration;
             if (NewPose() && Legs(out float hip, out _, out float ankle)) Body.AddCalibration(hip, Standing(hip, ankle));
         }
         // Ankles out of view: assume the usual hip-to-ankle length of a child standing in the guide.
         public const float TypicalLeg = .32f;
         static float Standing(float hip, float ankle) => float.IsNaN(ankle) ? hip - TypicalLeg : ankle;
-        protected override void Calibrated() { poseCalibrated = Body.FinishCalibration(); }
+        public override void Calibrated() { poseCalibrated = Body.FinishCalibration(); }
 
         // Keys and clicks (GDD 9.2): up/space = jump, down/ctrl held = duck; click high = duck, low = jump.
         public void SimulateJump() { jumpTime = SimulatedJump; duckTime = 0; }
         public void SimulateDuck(float seconds = .9f) { duckTime = Mathf.Max(duckTime, seconds); jumpTime = 0; }
 
-        protected override void Tick(float dt)
+        public override void Tick(float dt)
         {
             elapsed += dt;
             ReadInput(dt);
             Sense();
             jumpTime = Mathf.Max(0, jumpTime - dt); duckTime = Mathf.Max(0, duckTime - dt);
             Indicators();
-            if ((wait -= dt) <= 0) Spawn();
-            for (int i = obstacles.Count - 1; i >= 0; i--) if (Move(obstacles[i], dt)) { Remove(obstacles[i]); obstacles.RemoveAt(i); }
+            if (!Scheduled && MoreToSend && (wait -= dt) <= 0) Spawn();
+            for (int i = obstacles.Count - 1; i >= 0; i--) if (Move(obstacles[i], dt)) { RemoveObstacle(obstacles[i]); obstacles.RemoveAt(i); }
         }
 
         void ReadInput(float dt)
@@ -173,7 +185,7 @@ namespace FamilyAdventure.Presentation
             // moving down) for a moment is a duck. A rough stand-in, kept quiet for a moment after each move.
             if (Sensor.HasCamera && !Sensor.PoseActive)
             {
-                var z = BodyZone;
+                var z = MotionGame.BodyZone;
                 float above = Sensor.Total(new Rect(z.xMin - .04f, z.yMax, z.width + .08f, 1 - z.yMax));
                 float head = Sensor.Total(new Rect(z.xMin, z.yMax - .18f, z.width, .18f));
                 headMotion = head > 4 && above < .5f ? headMotion + dt : 0;
@@ -244,27 +256,51 @@ namespace FamilyAdventure.Presentation
             floorPad.color = low ? new Color(1, .25f, .2f, .18f + .17f * blink) : new Color(.4f, 1, .5f, .08f);
             skyPad.color = high ? new Color(1, .85f, .2f, .18f + .17f * blink) : new Color(.6f, .8f, 1, .05f);
             // The star on the body follows the hip: up when jumping, down when ducking.
-            Place(marker.rectTransform, new Vector2(.5f, .45f + Mathf.Clamp(Body.Rise, -.5f, .5f) * .4f), .07f);
+            float x = X;
+            if (Aim != null)
+            {
+                floorPad.rectTransform.anchorMin = new Vector2(x - .2f, .02f); floorPad.rectTransform.anchorMax = new Vector2(x + .2f, .27f);
+                skyPad.rectTransform.anchorMin = new Vector2(x - .2f, .63f); skyPad.rectTransform.anchorMax = new Vector2(x + .2f, .88f);
+            }
+            if (marker.gameObject.activeSelf != ShowMarker) marker.gameObject.SetActive(ShowMarker);
+            if (!ShowMarker) return;
+            MotionGame.Place(marker.rectTransform, new Vector2(x, .45f + Mathf.Clamp(Body.Rise, -.5f, .5f) * .4f), .07f);
             marker.color = Body.Up ? new Color(1, .9f, .35f) : Body.Down ? new Color(.5f, 1, .6f) : new Color(.85f, 1, .9f, .9f);
+        }
+        // A simulated jump or duck (keys, clicks, camera motion) moves the character; a live pose drives it otherwise.
+        public override bool DriveAvatar(float dt)
+        {
+            if (Sensor.PoseActive && jumpTime <= 0 && duckTime <= 0) return false;
+            Avatar.ApplySynthetic(X, Mathf.Clamp(Body.Rise, -.45f, .5f), Body.Down, dt); return true;
         }
 
         void Spawn()
         {
-            // Waves 1-3 teach: low, high, low. Then random, never three of a kind in a row.
-            bool high = wave < 3 ? wave == 1 : Random.value < .5f;
-            if (wave >= 3 && run >= 2 && high == lastHigh) high = !high;
+            // Mixed: waves 1-3 teach (low, high, low), then random, never three of a kind in a row.
+            int wave = Sent;
+            bool high = Pattern == Kind.JumpOnly ? false : Pattern == Kind.DuckOnly ? true : wave < 3 ? wave == 1 : Random.value < .5f;
+            if (Pattern == Kind.Mixed && wave >= 3 && run >= 2 && high == lastHigh) high = !high;
             run = high == lastHigh && wave > 0 ? run + 1 : 1; lastHigh = high;
+            Add(high);
+            Sent++;
+            // The pace picks up through the round (a level block: through its obstacles).
+            float through = Count > 0 ? (float)Sent / Count : elapsed / MotionGame.PlayTime;
+            wait = Mathf.Lerp(FirstInterval, LastInterval, through);
+        }
+        // One obstacle now: a hanging rock (high) or a log.
+        public void Launch(bool high) { Add(high); Sent++; lastHigh = high; }
+        void Add(bool high)
+        {
             var o = new Obstacle { high = high };
             if (high)
             {
-                o.vine = UiKit.Panel("Vine", area, new Color(.36f, .25f, .13f, .95f));
+                o.vine = UiKit.Panel("Vine", Area, new Color(.36f, .25f, .13f, .95f));
                 o.vine.GetComponent<Image>().raycastTarget = false;
             }
-            o.image = Sprite(high ? "High obstacle" : "Low obstacle", high ? "rock-high" : "log", new Vector2(.5f, HorizonY), StartSize);
+            o.image = Game.Sprite(high ? "High obstacle" : "Low obstacle", high ? "rock-high" : "log", new Vector2(.5f, HorizonY), StartSize);
             // Farther obstacles are drawn behind nearer ones (after the two pads), the vine behind its rock.
             o.image.transform.SetSiblingIndex(2); if (o.vine != null) o.vine.SetSiblingIndex(2);
             obstacles.Add(o);
-            wave++; wait = Mathf.Lerp(FirstInterval, LastInterval, elapsed / PlayTime);
         }
 
         // Moves one obstacle toward the child and judges it on arrival; true when it is done.
@@ -272,40 +308,58 @@ namespace FamilyAdventure.Presentation
         {
             o.age += dt;
             float t = o.age / Travel, y = Mathf.Lerp(HorizonY, o.high ? HighY : LowY, t), size = Mathf.LerpUnclamped(StartSize, EndSize, t);
-            var point = new Vector2(.5f, y);
+            var point = new Vector2(Mathf.Lerp(.5f, X, t), y);
             if (o.high)
             {
                 // Hangs from a vine and swings a little.
-                Place(o.image.rectTransform, point, size);
+                MotionGame.Place(o.image.rectTransform, point, size);
                 o.image.rectTransform.localRotation = Quaternion.Euler(0, 0, Mathf.Sin(o.age * 4) * 8);
-                o.vine.anchorMin = new Vector2(.5f, y + size * .35f); o.vine.anchorMax = new Vector2(.5f, 1);
+                o.vine.anchorMin = new Vector2(point.x, y + size * .35f); o.vine.anchorMax = new Vector2(point.x, 1);
                 o.vine.sizeDelta = new Vector2(Mathf.Lerp(3, 9, t), 0); o.vine.anchoredPosition = Vector2.zero;
             }
             else
             {
                 // Rolls along the path with a small bump.
-                Place(o.image.rectTransform, point + new Vector2(0, Mathf.Abs(Mathf.Sin(o.age * 6)) * .01f), size);
+                MotionGame.Place(o.image.rectTransform, point + new Vector2(0, Mathf.Abs(Mathf.Sin(o.age * 6)) * .01f), size);
             }
-            if (!o.warned && t > .5f) { o.warned = true; Cue(o.high ? "Merunduk!" : "Lompat!", 1); }
+            if (!o.warned && t > .5f) { o.warned = true; Game.Cue(o.high ? "Merunduk!" : "Lompat!", 1); }
             if (o.age < Travel - Early) return false;
             if (o.high ? Body.Down : Body.Up)
             {
-                Score++; Cleared++;
-                Burst(point, o.high ? new Color(.6f, 1, .6f) : new Color(1, .9f, .4f)); Cue(o.high ? "Keren!" : "Hebat!", .8f);
+                Hit();
+                Game.Burst(point, o.high ? new Color(.6f, 1, .6f) : new Color(1, .9f, .4f)); Game.Cue(o.high ? "Keren!" : "Hebat!", .8f);
                 return true;
             }
             if (o.age < Travel + Late) return false;
-            Misses++; Cue(o.high ? "Awas kepalanya!" : "Lompat lebih tinggi!", .9f);
+            Miss(); Game.Cue(o.high ? "Awas kepalanya!" : "Lompat lebih tinggi!", .9f);
             return true;
         }
-        static void Remove(Obstacle o)
+        static void RemoveObstacle(Obstacle o)
         {
-            if (o.image != null) Destroy(o.image.gameObject);
-            if (o.vine != null) Destroy(o.vine.gameObject);
+            if (o.image != null) Object.Destroy(o.image.gameObject);
+            if (o.vine != null) Object.Destroy(o.vine.gameObject);
+        }
+        public override void End()
+        {
+            foreach (var o in obstacles) RemoveObstacle(o);
+            obstacles.Clear();
+            Remove(floorPad); Remove(skyPad); Remove(marker); floorPad = skyPad = marker = null;
         }
 
         // For tests: the next obstacle to arrive (-1 none, 0 low, 1 high) and seconds until it arrives.
         public int NextObstacle => obstacles.Count > 0 ? (obstacles[0].high ? 1 : 0) : -1;
         public float NextArrival => obstacles.Count > 0 ? Travel - obstacles[0].age : -1;
+    }
+
+    // 4. Jump and Duck as its own game: one endless round at Medium.
+    public sealed class JumpDuckGame : SingleMechanicGame<JumpDuckMechanic>
+    {
+        public JumpDuckBody Body => Mechanic.Body;
+        public int Cleared => Mechanic.Points;
+        public int Misses => Mechanic.Misses;
+        public void SimulateJump() => Mechanic.SimulateJump();
+        public void SimulateDuck(float seconds = .9f) => Mechanic.SimulateDuck(seconds);
+        public int NextObstacle => Mechanic.NextObstacle;
+        public float NextArrival => Mechanic.NextArrival;
     }
 }

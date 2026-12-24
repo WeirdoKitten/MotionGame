@@ -10,6 +10,8 @@ namespace FamilyAdventure.Presentation
     // Without a camera (or permission) the pointer counts as motion, so the games stay playable and testable.
     // With a pose model (PoseTracker) the child's hands and feet are found directly; Energy then answers
     // "is a hand or foot at this point" and Centroid is the hips. Motion differencing stays as the fallback.
+    // Runs before the games in every frame, so a game sees (and records) a pose in the frame it was found.
+    [DefaultExecutionOrder(-50)]
     public sealed class MotionSensor : MonoBehaviour
     {
         // Model used by new sensors (null = camera motion only). Chosen on the mission menu.
@@ -17,7 +19,19 @@ namespace FamilyAdventure.Presentation
         public PoseModelKind? Model { get; private set; }
         public readonly PoseResult Pose = new PoseResult();
         public float PoseSeenAt = -10;
-        public bool PoseActive => Model.HasValue && Time.unscaledTime - PoseSeenAt < .5f;
+        // Every model run, found or not: count and time (the research recorder writes one row per run).
+        public int PoseRuns { get; private set; }
+        public float PoseRunAt { get; private set; } = -10;
+        // Tests fill Pose themselves: this counts it as a model run (found or not) at the current time.
+        public void MarkPoseRun()
+        {
+            PoseRunAt = Time.unscaledTime; PoseRuns++;
+            if (Pose.found) PoseSeenAt = PoseRunAt;
+        }
+        public bool PoseActive => (Model.HasValue || PoseInjected) && Time.unscaledTime - PoseSeenAt < .5f;
+        // Tests (and demos) give the sensor a pose as if the model had found it.
+        public bool PoseInjected { get; private set; }
+        public void InjectPose(PoseResult pose) { Pose.CopyFrom(pose); PoseInjected = true; MarkPoseRun(); }
         public const float PoseInterval = .08f;
         PoseTracker tracker; float nextPose;
         public const int Width = 40, Height = 30;
@@ -27,7 +41,16 @@ namespace FamilyAdventure.Presentation
         readonly float[] previous = new float[Width * Height], motion = new float[Width * Height];
         bool primed;
         public bool HasCamera => camera != null && camera.isPlaying && camera.width > 16;
+        public Vector2Int CameraSize => HasCamera ? new Vector2Int(camera.width, camera.height) : Vector2Int.zero;
         public WebCamTexture Preview => HasCamera ? camera : null;
+        // The last camera frame (bottom row first, not mirrored), for the colour markers of the recorder.
+        public Color32[] Pixels => pixels;
+        public int FrameWidth { get; private set; }
+        public int FrameHeight { get; private set; }
+        // Counts camera frames, so a reader knows when a new one came.
+        public int Frames { get; private set; }
+        // Width over height of the camera picture (screen coordinates stretch it to the screen).
+        public float Aspect => Preview != null ? (float)Preview.width / Preview.height : 4f / 3;
         public bool UsePointer = true;
         // Tests turn the real camera off so room movement cannot interfere.
         public static bool AllowCamera = true;
@@ -63,6 +86,7 @@ namespace FamilyAdventure.Presentation
         {
             int w = camera.width, h = camera.height;
             if (pixels == null || pixels.Length != w * h) { pixels = new Color32[w * h]; primed = false; }
+            FrameWidth = w; FrameHeight = h; Frames++;
             camera.GetPixels32(pixels);
             for (int y = 0; y < Height; y++)
                 for (int x = 0; x < Width; x++)
@@ -83,7 +107,12 @@ namespace FamilyAdventure.Presentation
             if (tracker != null && Time.unscaledTime >= nextPose)
             {
                 nextPose = Time.unscaledTime + PoseInterval;
-                try { tracker.Run(pixels, w, h, Pose); if (Pose.found) PoseSeenAt = Time.unscaledTime; }
+                try
+                {
+                    tracker.Run(pixels, w, h, Pose);
+                    PoseRunAt = Time.unscaledTime; PoseRuns++;
+                    if (Pose.found) PoseSeenAt = PoseRunAt;
+                }
                 catch (System.Exception e) { Debug.LogWarning("Pose model failed, using camera motion: " + e.Message); UseModel(null); }
             }
         }

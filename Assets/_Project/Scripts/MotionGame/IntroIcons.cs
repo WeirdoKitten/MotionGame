@@ -44,6 +44,7 @@ namespace FamilyAdventure.Presentation
             if(symbol=="speaker") { Line(-18,-6,-8,-6); Line(-18,6,-8,6); Line(-18,-6,-18,6); Line(-8,-6,4,-16); Line(4,-16,4,16); Line(4,16,-8,6); Line(13,-11,17,0); Line(17,0,13,11); }
             if(symbol=="retry") { for(int j=0;j<15;j++){float a=j*.34f;Line(Mathf.Cos(a)*17,Mathf.Sin(a)*17,Mathf.Cos(a+.34f)*17,Mathf.Sin(a+.34f)*17);} Line(17,0,22,12);Line(17,0,6,6); }
             if(symbol=="hand") { Line(-9,-18,-17,-3,8);Line(-17,-3,-9,-5,8);Line(-9,-5,-9,21,8);Line(-9,21,-4,23,8);Line(-4,23,-2,0,8);Line(-2,0,6,8,8);Line(6,8,17,1,8);Line(17,1,14,-20,8);Line(-9,-18,14,-20,8); }
+            if(symbol=="camera") { Line(-20,-14,20,-14); Line(20,-14,20,14); Line(20,14,-20,14); Line(-20,14,-20,-14); Line(-9,14,-6,20); Line(-6,20,6,20); Line(6,20,9,14); Fill(Circle(7,16)); }
         }
     }
 }
