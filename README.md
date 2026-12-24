@@ -21,12 +21,12 @@ Setiap ronde: kalibrasi (anak berdiri di dalam garis dengan tangan terentang dan
 
 ## Pipeline computer vision
 
-1. **Kamera** – `WebCamTexture` membuka kamera depan pada 640x480, 30 fps (izin diminta melalui `MobilePermissions`). Resolusi ini cukup supaya anak yang berdiri jauh tetap terbaca tajam oleh model pose.
+1. **Kamera** – `WebCamTexture` membuka kamera depan pada 320x240, 30 fps (izin diminta melalui `MobilePermissions`).
 2. **Frame differencing** (`MotionSensor`) – tiap frame diperkecil menjadi grid abu-abu 40x30, dibandingkan dengan frame sebelumnya, lalu nilai gerak per sel meluruh seiring waktu. Grid dicerminkan seperti cermin.
 3. **Estimasi pose** (`PoseTracker`, Unity Inference Engine, backend CPU):
    - **BlazePose** (Google MediaPipe): detektor orang + landmarker 33 titik.
    - **MoveNet Lightning** (Google): satu jaringan 17 titik, lebih cepat.
-   Bila pose terdeteksi, tangan, kaki, dan pinggul dipakai langsung; frame differencing menjadi cadangan. Tangan adalah titik tengah pergelangan, jari telunjuk, dan kelingking, dan kaki adalah titik tengah tumit dan ujung kaki (BlazePose). Posisi tangan, kaki, dan sendi dihaluskan dengan One Euro Filter supaya tidak bergetar.
+   Bila pose terdeteksi, tangan, kaki, dan pinggul dipakai langsung; frame differencing menjadi cadangan. Pose mentah dari model tidak dihaluskan di sensor: penghalusan jitter dilakukan di avatar (filter tulang Kalman S², Avg + Batas, One Euro, atau tanpa filter), dan ResearchRecorder mencatat landmark mentahnya.
 4. **Cadangan tanpa kamera** – gerakan mouse atau sentuhan dihitung sebagai gerak, sehingga game tetap bisa dicoba dan diuji.
 
 Tombol **Deteksi** di menu misi berganti antara BlazePose, MoveNet, dan gerak kamera saja, untuk membandingkan ketiganya (Jump & Duck paling baik dengan model pose, karena membutuhkan lutut dan mata kaki). Waktu inferensi per frame tampil di pojok kanan bawah saat bermain.

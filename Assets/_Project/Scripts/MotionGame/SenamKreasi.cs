@@ -94,10 +94,10 @@ namespace FamilyAdventure.Presentation
             hip = default; torso = 0;
             if (pose == null || !pose.found) return false;
             var s = pose.jointSeen;
-            if (!s[(int)BodyJoint.LeftHip] || !s[(int)BodyJoint.RightHip] || !s[(int)BodyJoint.LeftShoulder] || !s[(int)BodyJoint.RightShoulder]) return false;
+            if (!s[PoseResult.Of(BodyJoint.LeftHip)] || !s[PoseResult.Of(BodyJoint.RightHip)] || !s[PoseResult.Of(BodyJoint.LeftShoulder)] || !s[PoseResult.Of(BodyJoint.RightShoulder)]) return false;
             var j = pose.joints;
-            hip = (j[(int)BodyJoint.LeftHip] + j[(int)BodyJoint.RightHip]) * .5f;
-            var shoulder = (j[(int)BodyJoint.LeftShoulder] + j[(int)BodyJoint.RightShoulder]) * .5f;
+            hip = (j[PoseResult.Of(BodyJoint.LeftHip)] + j[PoseResult.Of(BodyJoint.RightHip)]) * .5f;
+            var shoulder = (j[PoseResult.Of(BodyJoint.LeftShoulder)] + j[PoseResult.Of(BodyJoint.RightShoulder)]) * .5f;
             torso = new Vector2((shoulder.x - hip.x) * aspect, shoulder.y - hip.y).magnitude;
             return torso > .02f;
         }
@@ -118,14 +118,15 @@ namespace FamilyAdventure.Presentation
             if (!current)
             {
                 // Hips or shoulders missing: measure from the standing body.
-                if (!pose.jointSeen[(int)BodyJoint.LeftShoulder] && !pose.jointSeen[(int)BodyJoint.LeftHip]) return false;
+                if (!pose.jointSeen[PoseResult.Of(BodyJoint.LeftShoulder)] && !pose.jointSeen[PoseResult.Of(BodyJoint.LeftHip)]) return false;
                 hip = Hip; torso = Torso;
             }
             for (int j = 0; j < KreasiPose.Joints; j++)
             {
-                into.seen[j] = pose.jointSeen[j];
-                into.p[j] = FromScreen(pose.joints[j], hip, torso);
-                into.b[j] = FromScreen(pose.joints[j], Hip, Torso);
+                int k = PoseResult.Of((BodyJoint)j);
+                into.seen[j] = pose.jointSeen[k];
+                into.p[j] = FromScreen(pose.joints[k], hip, torso);
+                into.b[j] = FromScreen(pose.joints[k], Hip, Torso);
             }
             into.rise = current ? (hip.y - Hip.y) / Torso : 0;
             return true;
@@ -135,11 +136,11 @@ namespace FamilyAdventure.Presentation
         public void ToPose(Vector2[] body, PoseResult into)
         {
             into.Clear();
-            for (int j = 0; j < KreasiPose.Joints; j++) { into.joints[j] = ToScreen(body[j]); into.jointSeen[j] = true; }
+            for (int j = 0; j < KreasiPose.Joints; j++) { int k = PoseResult.Of((BodyJoint)j); into.joints[k] = ToScreen(body[j]); into.jointSeen[k] = true; }
             BodyJoint[] limbs = { BodyJoint.LeftWrist, BodyJoint.RightWrist, BodyJoint.LeftAnkle, BodyJoint.RightAnkle };
-            for (int i = 0; i < 4; i++) { into.limbs[i] = into.joints[(int)limbs[i]]; into.seen[i] = true; }
-            for (int i = 0; i < 6; i++) { into.legs[i] = into.joints[(int)BodyJoint.LeftHip + i]; into.legSeen[i] = true; }
-            into.hips = (into.joints[(int)BodyJoint.LeftHip] + into.joints[(int)BodyJoint.RightHip]) * .5f;
+            for (int i = 0; i < 4; i++) { into.limbs[i] = into.joints[PoseResult.Of(limbs[i])]; into.seen[i] = true; }
+            for (int i = 0; i < 6; i++) { into.legs[i] = into.joints[PoseResult.Of(BodyJoint.LeftHip) + i]; into.legSeen[i] = true; }
+            into.hips = (into.joints[PoseResult.Of(BodyJoint.LeftHip)] + into.joints[PoseResult.Of(BodyJoint.RightHip)]) * .5f;
             into.found = true;
         }
     }

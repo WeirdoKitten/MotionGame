@@ -261,6 +261,7 @@ namespace FamilyAdventure.Presentation
         }
         protected override void Calibrating() { foreach (var m in mechanics) m.Calibrating(); }
         protected override void Calibrated() { foreach (var m in mechanics) m.Calibrated(); }
+        protected override void UpdateAvatar(float dt) { if (Current == null || Introducing || !Current.DriveAvatar(dt)) base.UpdateAvatar(dt); }
 
         protected override void Tick(float dt)
         {

@@ -36,7 +36,6 @@ namespace FamilyAdventure.Presentation
         protected override string Instruction => "Ikuti gerakan kakak senam!";
         protected override bool HandsAndFeetOnly => false;
         // Marching, steps, squats and jumps read the knees and feet.
-        protected override bool WholeBody => true;
         protected override float RoundTime => (Timeline != null ? Timeline.Duration : PlayTime) + 1;
         KreasiFigure guide, shadow;
         Text moveText, beatText, nextText;

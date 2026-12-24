@@ -44,8 +44,13 @@ namespace FamilyAdventure.Presentation
         public virtual void End() { }
         public virtual void Calibrating() { }
         public virtual void Calibrated() { }
-        protected void Hit() { points++; Game.AddPoint(); }
-        protected void Miss() { misses++; }
+        protected PoseAvatar Avatar => Game.Avatar;
+        // The star markers on the body only show when there is no character on screen.
+        protected bool ShowMarker => Avatar == null || !Avatar.gameObject.activeSelf;
+        // A mechanic that moves the character itself (no pose, or mid-jump) does it here and returns true.
+        public virtual bool DriveAvatar(float dt) => false;
+        protected void Hit() { points++; Game.AddPoint(); Avatar?.SetExpression(AvatarExpression.Happy, .9f); }
+        protected void Miss() { misses++; Avatar?.SetExpression(AvatarExpression.Oops, .8f); }
         protected static void Remove(Component c) { if (c != null) Object.Destroy(c.gameObject); }
     }
 
@@ -59,6 +64,7 @@ namespace FamilyAdventure.Presentation
         protected override void Calibrating() => Mechanic.Calibrating();
         protected override void Calibrated() => Mechanic.Calibrated();
         protected override void Tick(float dt) => Mechanic.Tick(dt);
+        protected override void UpdateAvatar(float dt) { if (!Mechanic.DriveAvatar(dt)) base.UpdateAvatar(dt); }
     }
 
     // 1. Stars appear and grow as they come close; a hand or foot on the star catches it.
@@ -113,9 +119,10 @@ namespace FamilyAdventure.Presentation
             age += dt;
             // Approach: the star grows, then waits to be caught.
             float grow = Mathf.Clamp01(age / Grow), size = Mathf.Lerp(.05f, .2f, grow);
-            MotionGame.Place(Star.rectTransform, StarPoint + new Vector2(0, Mathf.Sin(age * 3) * .01f), size);
+            var shown = StarPoint + new Vector2(0, Mathf.Sin(age * 3) * .01f);
+            MotionGame.Place(Star.rectTransform, shown, size);
             Star.rectTransform.localRotation = Quaternion.Euler(0, 0, Mathf.Sin(age * 2) * 10);
-            if (grow >= .6f && Sensor.Energy(StarPoint, Reach) > .35f)
+            if (grow >= .6f && Game.Touch(shown, size, Reach, .35f))
             {
                 Hit(); Game.Burst(StarPoint, new Color(1, .9f, .4f)); Game.Cue("Hebat!", .8f);
                 Remove(Star); Star = null; wait = Pause;
@@ -196,10 +203,10 @@ namespace FamilyAdventure.Presentation
             lineTime += dt;
             var point = Leader;
             // Moving on (or just ahead of) the leader pulls it along; the corridor is generous.
-            float energy = Mathf.Max(Sensor.Energy(point, Reach), Sensor.Energy(Point(Along + .04f), Reach));
+            bool touching = Game.Touch(point, .13f, Reach, .3f) || Game.Touch(Point(Along + .04f), .13f, Reach, .3f);
             // Where a line passes over the body the star glides on by itself.
-            if (MotionGame.BodyZone.Contains(point)) energy = 1;
-            if (energy > .3f) Along = Mathf.Min(1, Along + dt * Speed);
+            if (MotionGame.BodyZone.Contains(point)) touching = true;
+            if (touching) Along = Mathf.Min(1, Along + dt * Speed);
             MotionGame.Place(leader.rectTransform, Leader, .13f + Mathf.Sin(Time.unscaledTime * 6) * .01f);
             int lit = Mathf.FloorToInt(Along * (Path.Length - 1));
             for (int i = 0; i <= lit && i < dots.Count; i++) dots[i].color = new Color(1, .85f, .3f, 1);
@@ -253,7 +260,8 @@ namespace FamilyAdventure.Presentation
         {
             var centre = Sensor.Centroid();
             if (centre.HasValue) Body = Mathf.Lerp(Body, centre.Value.x, 1 - Mathf.Exp(-dt * 6));
-            MotionGame.Place(player.rectTransform, new Vector2(Lanes[BodyLane], .14f), .12f);
+            if (player.gameObject.activeSelf != ShowMarker) player.gameObject.SetActive(ShowMarker);
+            if (ShowMarker) MotionGame.Place(player.rectTransform, new Vector2(Lanes[BodyLane], .14f), .12f);
             for (int lane = 0; lane < 3; lane++)
             {
                 bool danger = rocks.Exists(r => r.lane == lane && r.age > Travel * .25f);
@@ -272,6 +280,12 @@ namespace FamilyAdventure.Presentation
                 else { Hit(); Game.Burst(new Vector2(Lanes[BodyLane], .2f), new Color(.7f, 1, .7f)); Game.Cue("Hebat!", .6f); }
                 Remove(rock.image); rocks.RemoveAt(i);
             }
+        }
+        // Without a pose the character stands where the camera motion puts the body.
+        public override bool DriveAvatar(float dt)
+        {
+            if (Sensor.PoseActive) return false;
+            Avatar.ApplySynthetic(Body, 0f, false, dt); return true;
         }
         // One wave: one rock early on (Easy: always), two later (Hard: from the start), always leaving a free lane.
         void Send()

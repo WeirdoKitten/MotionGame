@@ -63,7 +63,7 @@ namespace FamilyAdventure.PlayTests
             var leftKnee = new KreasiReading(); body.Read(Pose(KreasiMoves.Find("lutut-kiri").Icon.pose), leftKnee);
             foreach (var step in march) Assert.That(step.Check(leftKnee), Is.True, "either knee up counts on every marching step");
             var feetOnly = Pose(march[0].pose);
-            feetOnly.jointSeen[(int)BodyJoint.LeftKnee] = feetOnly.jointSeen[(int)BodyJoint.RightKnee] = false;
+            feetOnly.jointSeen[PoseResult.Of(BodyJoint.LeftKnee)] = feetOnly.jointSeen[PoseResult.Of(BodyJoint.RightKnee)] = false;
             var feet = new KreasiReading(); body.Read(feetOnly, feet);
             Assert.That(march[0].Check(feet), Is.True, "a lifted foot counts when the knees are not seen");
         }
@@ -154,18 +154,7 @@ namespace FamilyAdventure.PlayTests
             foreach (var m in KreasiMoves.All) all.blocks.Add(new KreasiBlock(m.id, 2));
             studio.Edit(all); studio.PlayEditing();
             var game = studio.Current; Assert.That(game, Is.Not.Null);
-            // Standing still beside the guide, with the feet out of view, or with the arms down, does not fill the bar.
-            game.Sensor.UsePointer = false;
-            var aside = new KreasiBody { Hip = new Vector2(.2f, .4f), Torso = .22f, Aspect = 4f / 3 };
-            var noFeet = Pose(Spread); noFeet.jointSeen[(int)BodyJoint.LeftAnkle] = noFeet.jointSeen[(int)BodyJoint.RightAnkle] = false;
-            for (int i = 0; i < 60; i++)
-            {
-                var p = new PoseResult(); if (i < 20) aside.ToPose(Spread, p); else if (i < 40) p = noFeet; else p = Pose(KreasiPose.Standing);
-                game.Sensor.InjectPose(p); yield return null;
-                Assert.That(game.InPlace(), Is.False); Assert.That(game.Calibration, Is.Zero, "not in the guide yet");
-            }
-            game.Sensor.InjectPose(Pose(Spread)); yield return null;
-            Assert.That(game.InPlace(), Is.True, "the test child stands in the guide");
+            // The mapping rules (the T-pose silhouette) are the shared ones, tested in MotionGamesPlayTests.
             yield return Calibrate(game);
             Assert.That(game.Body.Measured, Is.True); Assert.That(game.Body.Torso, Is.EqualTo(Child.Torso).Within(.01f));
             Assert.That(game.Targets, Is.EqualTo(16), "jalan di tempat has a left and a right step");

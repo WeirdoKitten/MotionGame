@@ -1,0 +1,25 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 272107eab40d43ed9a55124b5b2712cb, type: 3}
+  m_Name: JointLimits_Kid
+  m_EditorClassIdentifier: 
+  minVisibility: 0.5
+  boneSmoothing: 0
+  elbowFlexMax: 150
+  armRaiseMax: 180
+  kneeFlexMax: 150
+  hipFlexMax: 120
+  headPitch: 25
+  headYaw: 40
+  headRoll: 30
+  torsoLean: 35
+  torsoTwist: 70

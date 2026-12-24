@@ -40,11 +40,10 @@ namespace FamilyAdventure.Presentation
         RectTransform box;
         protected override string Instruction => "Bergerak! Geser, lompat, merunduk, atau raih ke atas dan ke samping.";
         protected override bool HandsAndFeetOnly => false;
-        protected override bool WholeBody => true;
         protected override float RoundTime => Duration;
         protected override bool OwnResult => true;
-        // Only the gloves and socks found by colour are shown (what the recording really uses).
-        protected override bool ShowLimbs => false;
+        // The camera picture stays on while recording, with the glove and sock markers over it, and no character.
+        protected override bool KeepCamera => true;
         // Tests (and demos) give the gloves and socks directly, as if the camera had found them.
         public void InjectMarkers(MarkerSample sample) => injected = sample;
 
@@ -80,8 +79,8 @@ namespace FamilyAdventure.Presentation
                 foreach (var hand in Hands(p, pose)) gloveHue.Add(Sensor.Pixels, Sensor.FrameWidth, Sensor.FrameHeight, hand, .035f, GloveHue);
                 foreach (var foot in Feet(p, pose)) sockHue.Add(Sensor.Pixels, Sensor.FrameWidth, Sensor.FrameHeight, foot, .03f, SockHue);
             }
-            if (pose && p.jointSeen[(int)BodyJoint.Nose]) { noseSum += p.joints[(int)BodyJoint.Nose].y; noseCount++; }
-            if (pose && p.jointSeen[(int)BodyJoint.LeftHip] && p.jointSeen[(int)BodyJoint.RightHip]) { hipSum += p.hips.y; hipCount++; }
+            if (pose && p.jointSeen[PoseResult.Of(BodyJoint.Nose)]) { noseSum += p.joints[PoseResult.Of(BodyJoint.Nose)].y; noseCount++; }
+            if (pose && p.jointSeen[PoseResult.Of(BodyJoint.LeftHip)] && p.jointSeen[PoseResult.Of(BodyJoint.RightHip)]) { hipSum += p.hips.y; hipCount++; }
         }
         // The dots follow the gloves and socks smoothly. Each new point goes to the dot nearest it; a dot not
         // found stays a moment before it hides. Feet close together are one blob of colour: then both foot
@@ -166,13 +165,13 @@ namespace FamilyAdventure.Presentation
                 return f;
             }
             var p = Sensor.Pose;
-            if (Sensor.PoseActive && p.found && p.jointSeen[(int)BodyJoint.LeftWrist] && p.jointSeen[(int)BodyJoint.RightWrist]
-                && p.jointSeen[(int)BodyJoint.LeftAnkle] && p.jointSeen[(int)BodyJoint.RightAnkle])
+            if (Sensor.PoseActive && p.found && p.jointSeen[PoseResult.Of(BodyJoint.LeftWrist)] && p.jointSeen[PoseResult.Of(BodyJoint.RightWrist)]
+                && p.jointSeen[PoseResult.Of(BodyJoint.LeftAnkle)] && p.jointSeen[PoseResult.Of(BodyJoint.RightAnkle)])
             {
-                float floor = (p.joints[(int)BodyJoint.LeftAnkle].y + p.joints[(int)BodyJoint.RightAnkle].y) * .5f;
-                float hands = (p.joints[(int)BodyJoint.LeftWrist].y + p.joints[(int)BodyJoint.RightWrist].y) * .5f;
+                float floor = (p.joints[PoseResult.Of(BodyJoint.LeftAnkle)].y + p.joints[PoseResult.Of(BodyJoint.RightAnkle)].y) * .5f;
+                float hands = (p.joints[PoseResult.Of(BodyJoint.LeftWrist)].y + p.joints[PoseResult.Of(BodyJoint.RightWrist)].y) * .5f;
                 var f = new BodyFrame { cx = p.hips.x, floor = floor, height = Mathf.Clamp(hands - floor, .2f, .95f), aspect = aspect };
-                f.stance = Mathf.Abs(f.Across(p.joints[(int)BodyJoint.LeftAnkle].x - p.joints[(int)BodyJoint.RightAnkle].x));
+                f.stance = Mathf.Abs(f.Across(p.joints[PoseResult.Of(BodyJoint.LeftAnkle)].x - p.joints[PoseResult.Of(BodyJoint.RightAnkle)].x));
                 return f;
             }
             return BodyFrame.Guide(aspect);
@@ -189,8 +188,8 @@ namespace FamilyAdventure.Presentation
             {
                 for (int i = 0; i < 2; i++) if (p.seen[i]) s.poseHands.Add(p.limbs[i]);
                 for (int i = 2; i < 4; i++) if (p.seen[i]) s.poseFeet.Add(p.limbs[i]);
-                if (p.jointSeen[(int)BodyJoint.Nose]) s.nose = p.joints[(int)BodyJoint.Nose].y;
-                if (p.jointSeen[(int)BodyJoint.LeftHip] && p.jointSeen[(int)BodyJoint.RightHip]) { s.hipX = p.hips.x; s.hipY = p.hips.y; }
+                if (p.jointSeen[PoseResult.Of(BodyJoint.Nose)]) s.nose = p.joints[PoseResult.Of(BodyJoint.Nose)].y;
+                if (p.jointSeen[PoseResult.Of(BodyJoint.LeftHip)] && p.jointSeen[PoseResult.Of(BodyJoint.RightHip)]) { s.hipX = p.hips.x; s.hipY = p.hips.y; }
                 handsNear.AddRange(s.poseHands); feetNear.AddRange(s.poseFeet);
                 // The hands and feet missed: the wrists and ankles, which the model often still sees.
                 if (handsNear.Count == 0) { Joint(p, BodyJoint.LeftWrist, handsNear); Joint(p, BodyJoint.RightWrist, handsNear); }
@@ -216,7 +215,7 @@ namespace FamilyAdventure.Presentation
             if (s.feet.Count > 0) { lastFeet.Clear(); lastFeet.AddRange(s.feet); feetAt = Time.time; }
             return s;
         }
-        static void Joint(PoseResult p, BodyJoint j, List<Vector2> into) { if (p.jointSeen[(int)j]) into.Add(p.joints[(int)j]); }
+        static void Joint(PoseResult p, BodyJoint j, List<Vector2> into) { if (p.jointSeen[PoseResult.Of(j)]) into.Add(p.joints[PoseResult.Of(j)]); }
         // A blob at least a quarter of the size the glove (sock) had at the calibration.
         static int Min(float calibrated) => Mathf.Max(ColorTracker.MinArea, Mathf.RoundToInt(calibrated * .25f));
         // ... and at most four times it: bigger is a floor, a door or a wall of that colour.
@@ -372,7 +371,7 @@ namespace FamilyAdventure.Presentation
             lastCalibration = Game.Calibration;
             var p = Sensor.Pose;
             if (Game.Calibration <= 0 || !Sensor.PoseActive || !p.found) return;
-            int lw = (int)BodyJoint.LeftWrist, rw = (int)BodyJoint.RightWrist, la = (int)BodyJoint.LeftAnkle, ra = (int)BodyJoint.RightAnkle;
+            int lw = PoseResult.Of(BodyJoint.LeftWrist), rw = PoseResult.Of(BodyJoint.RightWrist), la = PoseResult.Of(BodyJoint.LeftAnkle), ra = PoseResult.Of(BodyJoint.RightAnkle);
             if (!p.jointSeen[lw] || !p.jointSeen[rw] || !p.jointSeen[la] || !p.jointSeen[ra]) return;
             handSum += (p.joints[lw].y + p.joints[rw].y) * .5f; floorSum += (p.joints[la].y + p.joints[ra].y) * .5f; xSum += p.hips.x; measured++;
         }

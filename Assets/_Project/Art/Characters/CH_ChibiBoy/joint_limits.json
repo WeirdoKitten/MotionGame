@@ -1,0 +1,539 @@
+{
+  "asset": "CH_ChibiBoy",
+  "rig_type": "UnityHumanoid",
+  "pose_source": "MediaPipe_BlazePose_33",
+  "blender_to_unity_note": "Limits below are ergonomic chibi joint ranges in degrees in Blender local bone space (+X pitch/flexion, +Y twist, +Z roll/abduction). Apply via Unity Humanoid Muscle limits or runtime quaternion/euler clamping in BlazePoseChibiController.cs.",
+  "bones": {
+    "Hips": {
+      "unity": "Hips",
+      "blazepose": {
+        "from": [
+          23,
+          24
+        ],
+        "to": [
+          11,
+          12
+        ],
+        "note": "Root pelvis midpoint of left_hip(23) & right_hip(24)"
+      },
+      "limits_deg": null
+    },
+    "Spine": {
+      "unity": "Spine",
+      "blazepose": {
+        "from": [
+          23,
+          24
+        ],
+        "to": [
+          11,
+          12
+        ]
+      },
+      "limits_deg": {
+        "x": [
+          -15,
+          25
+        ],
+        "y": [
+          -25,
+          25
+        ],
+        "z": [
+          -18,
+          18
+        ]
+      }
+    },
+    "Chest": {
+      "unity": "Chest",
+      "blazepose": {
+        "from": [
+          23,
+          24
+        ],
+        "to": [
+          11,
+          12
+        ]
+      },
+      "limits_deg": {
+        "x": [
+          -15,
+          25
+        ],
+        "y": [
+          -25,
+          25
+        ],
+        "z": [
+          -18,
+          18
+        ]
+      }
+    },
+    "Neck": {
+      "unity": "Neck",
+      "blazepose": {
+        "from": [
+          11,
+          12
+        ],
+        "to": [
+          7,
+          8
+        ]
+      },
+      "limits_deg": {
+        "x": [
+          -18,
+          20
+        ],
+        "y": [
+          -25,
+          25
+        ],
+        "z": [
+          -15,
+          15
+        ]
+      }
+    },
+    "Head": {
+      "unity": "Head",
+      "blazepose": {
+        "from": [
+          7,
+          8
+        ],
+        "to": [
+          0
+        ],
+        "note": "Face orientation from nose(0) & ears(7,8)"
+      },
+      "limits_deg": {
+        "x": [
+          -20,
+          22
+        ],
+        "y": [
+          -40,
+          40
+        ],
+        "z": [
+          -18,
+          18
+        ]
+      }
+    },
+    "Shoulder.L": {
+      "unity": "LeftShoulder",
+      "blazepose": {
+        "from": [
+          11,
+          12
+        ],
+        "to": [
+          11
+        ]
+      },
+      "limits_deg": {
+        "x": [
+          -12,
+          18
+        ],
+        "y": [
+          -10,
+          10
+        ],
+        "z": [
+          -10,
+          22
+        ]
+      }
+    },
+    "UpperArm.L": {
+      "unity": "LeftUpperArm",
+      "blazepose": {
+        "from": [
+          11
+        ],
+        "to": [
+          13
+        ]
+      },
+      "limits_deg": {
+        "x": [
+          -45,
+          115
+        ],
+        "y": [
+          -70,
+          70
+        ],
+        "z": [
+          -42,
+          92
+        ]
+      }
+    },
+    "LowerArm.L": {
+      "unity": "LeftLowerArm",
+      "blazepose": {
+        "from": [
+          13
+        ],
+        "to": [
+          15
+        ]
+      },
+      "limits_deg": {
+        "x": [
+          0,
+          135
+        ],
+        "y": [
+          -60,
+          75
+        ],
+        "z": [
+          -8,
+          8
+        ]
+      }
+    },
+    "Hand.L": {
+      "unity": "LeftHand",
+      "blazepose": {
+        "from": [
+          15
+        ],
+        "to": [
+          17,
+          19,
+          21
+        ]
+      },
+      "limits_deg": {
+        "x": [
+          -40,
+          40
+        ],
+        "y": [
+          -25,
+          25
+        ],
+        "z": [
+          -55,
+          55
+        ]
+      }
+    },
+    "Shoulder.R": {
+      "unity": "RightShoulder",
+      "blazepose": {
+        "from": [
+          11,
+          12
+        ],
+        "to": [
+          12
+        ]
+      },
+      "limits_deg": {
+        "x": [
+          -12,
+          18
+        ],
+        "y": [
+          -10,
+          10
+        ],
+        "z": [
+          -22,
+          10
+        ]
+      }
+    },
+    "UpperArm.R": {
+      "unity": "RightUpperArm",
+      "blazepose": {
+        "from": [
+          12
+        ],
+        "to": [
+          14
+        ]
+      },
+      "limits_deg": {
+        "x": [
+          -45,
+          115
+        ],
+        "y": [
+          -70,
+          70
+        ],
+        "z": [
+          -92,
+          42
+        ]
+      }
+    },
+    "LowerArm.R": {
+      "unity": "RightLowerArm",
+      "blazepose": {
+        "from": [
+          14
+        ],
+        "to": [
+          16
+        ]
+      },
+      "limits_deg": {
+        "x": [
+          0,
+          135
+        ],
+        "y": [
+          -75,
+          60
+        ],
+        "z": [
+          -8,
+          8
+        ]
+      }
+    },
+    "Hand.R": {
+      "unity": "RightHand",
+      "blazepose": {
+        "from": [
+          16
+        ],
+        "to": [
+          18,
+          20,
+          22
+        ]
+      },
+      "limits_deg": {
+        "x": [
+          -40,
+          40
+        ],
+        "y": [
+          -25,
+          25
+        ],
+        "z": [
+          -55,
+          55
+        ]
+      }
+    },
+    "UpperLeg.L": {
+      "unity": "LeftUpperLeg",
+      "blazepose": {
+        "from": [
+          23
+        ],
+        "to": [
+          25
+        ]
+      },
+      "limits_deg": {
+        "x": [
+          -105,
+          35
+        ],
+        "y": [
+          -35,
+          35
+        ],
+        "z": [
+          -55,
+          18
+        ]
+      }
+    },
+    "LowerLeg.L": {
+      "unity": "LeftLowerLeg",
+      "blazepose": {
+        "from": [
+          25
+        ],
+        "to": [
+          27
+        ]
+      },
+      "limits_deg": {
+        "x": [
+          0,
+          130
+        ],
+        "y": [
+          -10,
+          10
+        ],
+        "z": [
+          -5,
+          5
+        ]
+      }
+    },
+    "Foot.L": {
+      "unity": "LeftFoot",
+      "blazepose": {
+        "from": [
+          27
+        ],
+        "to": [
+          31
+        ],
+        "heel": 29
+      },
+      "limits_deg": {
+        "x": [
+          -30,
+          40
+        ],
+        "y": [
+          -15,
+          15
+        ],
+        "z": [
+          -18,
+          18
+        ]
+      }
+    },
+    "Toe.L": {
+      "unity": "LeftToes",
+      "blazepose": {
+        "from": [
+          31
+        ],
+        "to": [
+          31
+        ]
+      },
+      "limits_deg": {
+        "x": [
+          -35,
+          25
+        ],
+        "y": [
+          -5,
+          5
+        ],
+        "z": [
+          -8,
+          8
+        ]
+      }
+    },
+    "UpperLeg.R": {
+      "unity": "RightUpperLeg",
+      "blazepose": {
+        "from": [
+          24
+        ],
+        "to": [
+          26
+        ]
+      },
+      "limits_deg": {
+        "x": [
+          -105,
+          35
+        ],
+        "y": [
+          -35,
+          35
+        ],
+        "z": [
+          -18,
+          55
+        ]
+      }
+    },
+    "LowerLeg.R": {
+      "unity": "RightLowerLeg",
+      "blazepose": {
+        "from": [
+          26
+        ],
+        "to": [
+          28
+        ]
+      },
+      "limits_deg": {
+        "x": [
+          0,
+          130
+        ],
+        "y": [
+          -10,
+          10
+        ],
+        "z": [
+          -5,
+          5
+        ]
+      }
+    },
+    "Foot.R": {
+      "unity": "RightFoot",
+      "blazepose": {
+        "from": [
+          28
+        ],
+        "to": [
+          32
+        ],
+        "heel": 30
+      },
+      "limits_deg": {
+        "x": [
+          -30,
+          40
+        ],
+        "y": [
+          -15,
+          15
+        ],
+        "z": [
+          -18,
+          18
+        ]
+      }
+    },
+    "Toe.R": {
+      "unity": "RightToes",
+      "blazepose": {
+        "from": [
+          32
+        ],
+        "to": [
+          32
+        ]
+      },
+      "limits_deg": {
+        "x": [
+          -35,
+          25
+        ],
+        "y": [
+          -5,
+          5
+        ],
+        "z": [
+          -8,
+          8
+        ]
+      }
+    }
+  }
+}

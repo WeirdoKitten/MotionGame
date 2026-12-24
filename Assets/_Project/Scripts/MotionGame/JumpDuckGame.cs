@@ -262,8 +262,16 @@ namespace FamilyAdventure.Presentation
                 floorPad.rectTransform.anchorMin = new Vector2(x - .2f, .02f); floorPad.rectTransform.anchorMax = new Vector2(x + .2f, .27f);
                 skyPad.rectTransform.anchorMin = new Vector2(x - .2f, .63f); skyPad.rectTransform.anchorMax = new Vector2(x + .2f, .88f);
             }
+            if (marker.gameObject.activeSelf != ShowMarker) marker.gameObject.SetActive(ShowMarker);
+            if (!ShowMarker) return;
             MotionGame.Place(marker.rectTransform, new Vector2(x, .45f + Mathf.Clamp(Body.Rise, -.5f, .5f) * .4f), .07f);
             marker.color = Body.Up ? new Color(1, .9f, .35f) : Body.Down ? new Color(.5f, 1, .6f) : new Color(.85f, 1, .9f, .9f);
+        }
+        // A simulated jump or duck (keys, clicks, camera motion) moves the character; a live pose drives it otherwise.
+        public override bool DriveAvatar(float dt)
+        {
+            if (Sensor.PoseActive && jumpTime <= 0 && duckTime <= 0) return false;
+            Avatar.ApplySynthetic(X, Mathf.Clamp(Body.Rise, -.45f, .5f), Body.Down, dt); return true;
         }
 
         void Spawn()

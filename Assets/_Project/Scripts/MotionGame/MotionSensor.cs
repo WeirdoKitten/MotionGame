@@ -10,6 +10,8 @@ namespace FamilyAdventure.Presentation
     // Without a camera (or permission) the pointer counts as motion, so the games stay playable and testable.
     // With a pose model (PoseTracker) the child's hands and feet are found directly; Energy then answers
     // "is a hand or foot at this point" and Centroid is the hips. Motion differencing stays as the fallback.
+    // Runs before the games in every frame, so a game sees (and records) a pose in the frame it was found.
+    [DefaultExecutionOrder(-50)]
     public sealed class MotionSensor : MonoBehaviour
     {
         // Model used by new sensors (null = camera motion only). Chosen on the mission menu.
@@ -17,10 +19,19 @@ namespace FamilyAdventure.Presentation
         public PoseModelKind? Model { get; private set; }
         public readonly PoseResult Pose = new PoseResult();
         public float PoseSeenAt = -10;
+        // Every model run, found or not: count and time (the research recorder writes one row per run).
+        public int PoseRuns { get; private set; }
+        public float PoseRunAt { get; private set; } = -10;
+        // Tests fill Pose themselves: this counts it as a model run (found or not) at the current time.
+        public void MarkPoseRun()
+        {
+            PoseRunAt = Time.unscaledTime; PoseRuns++;
+            if (Pose.found) PoseSeenAt = PoseRunAt;
+        }
         public bool PoseActive => (Model.HasValue || PoseInjected) && Time.unscaledTime - PoseSeenAt < .5f;
         // Tests (and demos) give the sensor a pose as if the model had found it.
         public bool PoseInjected { get; private set; }
-        public void InjectPose(PoseResult pose) { Pose.CopyFrom(pose); PoseInjected = true; if (Pose.found) PoseSeenAt = Time.unscaledTime; }
+        public void InjectPose(PoseResult pose) { Pose.CopyFrom(pose); PoseInjected = true; MarkPoseRun(); }
         public const float PoseInterval = .08f;
         PoseTracker tracker; float nextPose;
         public const int Width = 40, Height = 30;
@@ -30,6 +41,7 @@ namespace FamilyAdventure.Presentation
         readonly float[] previous = new float[Width * Height], motion = new float[Width * Height];
         bool primed;
         public bool HasCamera => camera != null && camera.isPlaying && camera.width > 16;
+        public Vector2Int CameraSize => HasCamera ? new Vector2Int(camera.width, camera.height) : Vector2Int.zero;
         public WebCamTexture Preview => HasCamera ? camera : null;
         // The last camera frame (bottom row first, not mirrored), for the colour markers of the recorder.
         public Color32[] Pixels => pixels;
@@ -45,43 +57,6 @@ namespace FamilyAdventure.Presentation
         // Motion inside this area (the body and head of the calibrated standing child) is ignored by Energy,
         // so only hands and feet reaching out count. Empty = nothing ignored.
         public Rect Ignore;
-        // The camera picture asked for. The pose model crops the child out of it, so more pixels keep a child
-        // standing far away (small in the picture) sharp; the motion grid and colour markers shrink it anyway.
-        public const int CameraWidth = 640, CameraHeight = 480;
-        // The model's hands, feet and joints shake a little from frame to frame (more when the child is far):
-        // a One Euro filter per coordinate smooths them while standing and lets fast moves through. The leg
-        // points for Jump & Duck are left alone (that game filters them itself).
-        readonly OneEuroFilter[] limbFilters = NewFilters(4 * 2), jointFilters = NewFilters(PoseResult.Joints * 2);
-        static OneEuroFilter[] NewFilters(int n) { var f = new OneEuroFilter[n]; for (int i = 0; i < n; i++) f[i] = new OneEuroFilter(1, .007f); return f; }
-        const float FilterPixels = 900;
-        static void Smooth(Vector2[] points, bool[] seen, OneEuroFilter[] filters, float time)
-        {
-            for (int i = 0; i < points.Length; i++)
-            {
-                if (!seen[i]) { filters[2 * i].Reset(); filters[2 * i + 1].Reset(); continue; }
-                points[i] = new Vector2(filters[2 * i].Filter(points[i].x * FilterPixels, time), filters[2 * i + 1].Filter(points[i].y * FilterPixels, time)) / FilterPixels;
-            }
-        }
-        // A point that jumps far in one model frame (the model swapped left and right, or lost the hand on
-        // something else for a moment) is held where it was, unless the next frame finds it there again.
-        public const float JumpLimit = .2f, ConfirmNear = .08f;
-        sealed class Steadier
-        {
-            readonly Vector2[] good, pending; readonly bool[] has, waiting;
-            public Steadier(int n) { good = new Vector2[n]; pending = new Vector2[n]; has = new bool[n]; waiting = new bool[n]; }
-            public void Apply(Vector2[] points, bool[] seen, float aspect)
-            {
-                for (int i = 0; i < points.Length; i++)
-                {
-                    if (!seen[i]) { has[i] = waiting[i] = false; continue; }
-                    var p = points[i];
-                    if (!has[i] || Far(p, good[i], aspect) <= JumpLimit || (waiting[i] && Far(p, pending[i], aspect) <= ConfirmNear)) { good[i] = p; has[i] = true; waiting[i] = false; continue; }
-                    pending[i] = p; waiting[i] = true; points[i] = good[i];
-                }
-            }
-            static float Far(Vector2 a, Vector2 b, float aspect) { var d = a - b; d.x *= aspect; return d.magnitude; }
-        }
-        readonly Steadier limbSteady = new Steadier(4), jointSteady = new Steadier(PoseResult.Joints);
         IEnumerator Start()
         {
             if (!AllowCamera || WebCamTexture.devices.Length == 0) yield break;
@@ -89,7 +64,7 @@ namespace FamilyAdventure.Presentation
             if (!MobilePermissions.HasCamera || this == null) yield break;
             var devices = WebCamTexture.devices; var device = devices[0];
             foreach (var d in devices) if (d.isFrontFacing) { device = d; break; }
-            camera = new WebCamTexture(device.name, CameraWidth, CameraHeight, 30);
+            camera = new WebCamTexture(device.name, 320, 240, 30);
             camera.Play();
             UseModel(PreferredModel);
         }
@@ -111,8 +86,8 @@ namespace FamilyAdventure.Presentation
         {
             int w = camera.width, h = camera.height;
             if (pixels == null || pixels.Length != w * h) { pixels = new Color32[w * h]; primed = false; }
-            camera.GetPixels32(pixels);
             FrameWidth = w; FrameHeight = h; Frames++;
+            camera.GetPixels32(pixels);
             for (int y = 0; y < Height; y++)
                 for (int x = 0; x < Width; x++)
                 {
@@ -135,12 +110,8 @@ namespace FamilyAdventure.Presentation
                 try
                 {
                     tracker.Run(pixels, w, h, Pose);
-                    if (Pose.found)
-                    {
-                        PoseSeenAt = Time.unscaledTime;
-                        limbSteady.Apply(Pose.limbs, Pose.seen, Aspect); jointSteady.Apply(Pose.joints, Pose.jointSeen, Aspect);
-                        Smooth(Pose.limbs, Pose.seen, limbFilters, PoseSeenAt); Smooth(Pose.joints, Pose.jointSeen, jointFilters, PoseSeenAt);
-                    }
+                    PoseRunAt = Time.unscaledTime; PoseRuns++;
+                    if (Pose.found) PoseSeenAt = PoseRunAt;
                 }
                 catch (System.Exception e) { Debug.LogWarning("Pose model failed, using camera motion: " + e.Message); UseModel(null); }
             }
