@@ -72,7 +72,10 @@ namespace FamilyAdventure.Presentation
         static string Describe(LevelBlock b)
         {
             var k = LevelBlocks.Find(b.kind);
-            return k == null ? b.kind : $"{LevelBlocks.DifficultyNames[Mathf.Clamp(b.difficulty, 0, 2)]}  ·  {b.count} {k.unit}";
+            if (k == null) return b.kind;
+            string difficulty = LevelBlocks.DifficultyNames[Mathf.Clamp(b.difficulty, 0, 2)];
+            if (k.recorded) { var r = RecordingLibrary.Load(b.recording); return $"{difficulty}  ·  {(r != null ? r.name : "belum dipilih")}"; }
+            return $"{difficulty}  ·  {b.count} {k.unit}";
         }
 
         // The screen the editor and a played level go back to: the map, or the list of levels made here.
@@ -95,8 +98,9 @@ namespace FamilyAdventure.Presentation
             }
             for (int i = 0; i < n; i++) Node(s, i, NodeX(i % PerRow), RowY(i / PerRow));
             Listed = LevelLibrary.Saved();
-            Btn(s, $"Level buatanku ({Listed.Count})", ShowMine, .16f, .05f, .48f, .15f, false, "home");
-            Btn(s, "Buat level baru", () => Edit(new MotionLevel()), .52f, .05f, .84f, .15f, true, "check");
+            Btn(s, $"Level buatanku ({Listed.Count})", ShowMine, .06f, .05f, .34f, .15f, false, "home");
+            Btn(s, "Rekam gerakan", () => ShowRecordings(), .36f, .05f, .64f, .15f, false, "hand");
+            Btn(s, "Buat level baru", () => Edit(new MotionLevel()), .66f, .05f, .94f, .15f, true, "check");
             MotionUi.Close(s, Close);
         }
         const int PerRow = 5;
@@ -152,7 +156,7 @@ namespace FamilyAdventure.Presentation
             string note = Info(level) + (changed ? "  ·  diubah dari bawaan" : "");
             Lbl(panel, note, 18, .05f, .67f, .95f, .74f, color: Brown);
             var parts = new List<string>();
-            foreach (var b in level.blocks) { var k = LevelBlocks.Find(b.kind); if (k != null) parts.Add($"{k.name} ({LevelBlocks.DifficultyNames[Mathf.Clamp(b.difficulty, 0, 2)]}, {b.count})"); }
+            foreach (var b in level.blocks) { var k = LevelBlocks.Find(b.kind); if (k != null) parts.Add($"{k.name} ({Describe(b).Replace("  ·  ", ", ")})"); }
             Lbl(panel, string.Join("\n", parts), 18, .08f, .33f, .92f, .66f, TextAnchor.UpperLeft);
             if (!open) Lbl(panel, $"Selesaikan level {index} dulu untuk memainkannya.", 18, .05f, .27f, .95f, .33f, color: new Color(.7f, .3f, .2f));
             var play = Btn(panel, "Mainkan", () => { HideLevel(); Play(level); }, .06f, .14f, .49f, .26f, true, "play"); play.interactable = open;
@@ -194,10 +198,160 @@ namespace FamilyAdventure.Presentation
         }
         static Button Wide(Button b, float width) { b.GetComponent<LayoutElement>().preferredWidth = width; return b; }
 
-        // 3. The editor.
-        public void Edit(MotionLevel level)
+        // 3. Recordings made with the camera (Rekam Gerakan). Opened from the map to make, try and delete
+        // them, or from a recorded block on the editor to choose one for it (picking).
+        public List<MotionRecording> Recordings { get; private set; }
+        public RecorderGame Recorder { get; private set; }
+        public bool Picking { get; private set; }
+        public const float MinSeconds = 5, MaxSeconds = 300, StepSeconds = 5;
+        public float RecordSeconds { get; private set; } = 20;
+        public string RecordName { get; set; } = "";
+        public void ShowRecordings(bool pick = false)
         {
-            var s = NewScreen("Editor"); Editing = level; level.blocks ??= new List<LevelBlock>(); Selected = level.blocks.Count - 1; Dirty = false;
+            Picking = pick && Editing != null;
+            var s = NewScreen("Recordings");
+            if (!Picking) { Editing = null; Selected = -1; Dirty = false; back = () => ShowRecordings(); }
+            Btn(s, Picking ? "Kembali" : "Peta", Picking ? (Action)Reopen : ShowMap, .01f, .895f, .115f, .975f, false, "previous");
+            var banner = UiKit.Banner(s, "Rekaman gerakan", 46); UiKit.Anchor((RectTransform)banner.transform.parent, .3f, .85f, .7f, .96f);
+            Lbl(s, Picking ? "Pilih rekaman untuk blok ini, atau rekam gerakan baru."
+                : "Rekam gerakanmu dengan kamera. Geser, lompat, merunduk, dan raihan tangan atau kaki menjadi batu, rintangan, dan bintang.", 24, .12f, .79f, .88f, .85f, color: Color.white);
+            var card = UiKit.Panel("Made", s, UiKit.Paper); UiKit.Anchor(card, .12f, .16f, .88f, .78f);
+            var content = UiKit.Scroll(card);
+            Recordings = RecordingLibrary.Saved();
+            if (Recordings.Count == 0) Lbl(content, "Belum ada rekaman. Ketuk \"Rekam baru\" untuk merekam gerakan dengan kamera.", 20, 0, 0, 1, 1, color: Brown).GetComponent<LayoutElement>().preferredHeight = 60;
+            foreach (var r in Recordings) RecordingRow(content, r);
+            Btn(s, "Rekam baru", ShowRecordSetup, .36f, .04f, .64f, .13f, true, "hand");
+            MotionUi.Close(s, Close);
+        }
+        void RecordingRow(RectTransform content, MotionRecording r)
+        {
+            var row = UiKit.Panel("Recording " + r.name, content, new Color(.97f, .92f, .8f));
+            row.gameObject.AddComponent<LayoutElement>().preferredHeight = 84;
+            var layout = row.gameObject.AddComponent<HorizontalLayoutGroup>();
+            layout.padding = new RectOffset(12, 12, 8, 8); layout.spacing = 12; layout.childAlignment = TextAnchor.MiddleLeft;
+            layout.childControlWidth = layout.childControlHeight = true; layout.childForceExpandWidth = false; layout.childForceExpandHeight = true;
+            var text = UiKit.Rect("Text", row); var grow = text.gameObject.AddComponent<LayoutElement>(); grow.flexibleWidth = 1; grow.minWidth = 200;
+            Lbl(text, r.name, 26, 0, .45f, 1, 1, TextAnchor.MiddleLeft).font = UiKit.Bold;
+            Lbl(text, $"{r.duration:0} detik  ·  {r.Summary()}", 18, 0, 0, 1, .45f, TextAnchor.MiddleLeft, Brown);
+            if (Picking) Wide(UiKit.Button(row, "Pakai", () => PickRecording(r), true, 60, "check"), 150);
+            Wide(UiKit.Button(row, "Coba", () => TryRecording(r), !Picking, 60, "play"), 140);
+            Button delete = null;
+            delete = Wide(UiKit.Button(row, "Hapus", () =>
+            {
+                if (confirming.Add("rekaman/" + r.id)) { delete.GetComponentInChildren<Text>().text = "Yakin?"; return; }
+                RecordingLibrary.Delete(r); ShowRecordings(Picking);
+            }, false, 60), 110);
+        }
+        // The chosen block on the editor plays this recording.
+        public void PickRecording(MotionRecording r)
+        {
+            if (Editing == null || Selected < 0 || Selected >= Editing.blocks.Count || r == null) return;
+            Editing.blocks[Selected].recording = r.id;
+            Edit(Editing, Selected, true);
+        }
+        // Plays one recording on its own, as a level of one block, as fast as it was recorded (Sulit).
+        public void TryRecording(MotionRecording r)
+        {
+            var level = new MotionLevel { name = r.name };
+            level.blocks.Add(new LevelBlock(LevelBlocks.Recorded.id, 2, 1) { recording = r.id });
+            Play(level);
+        }
+
+        // Before recording: a name, how long, and what to do.
+        public void ShowRecordSetup()
+        {
+            var s = NewScreen("Record setup");
+            if (string.IsNullOrWhiteSpace(RecordName)) RecordName = "Gerakan " + (RecordingLibrary.Saved().Count + 1);
+            Btn(s, "Kembali", () => ShowRecordings(Picking), .01f, .895f, .115f, .975f, false, "previous");
+            var card = UiKit.Panel("Setup", s, UiKit.Paper); UiKit.Anchor(card, .2f, .1f, .8f, .86f);
+            var banner = UiKit.Banner(card, "Rekam gerakan baru", 42); UiKit.Anchor((RectTransform)banner.transform.parent, .15f, .9f, .85f, 1.04f);
+            Lbl(card, "Nama", 22, .05f, .79f, .2f, .88f, TextAnchor.MiddleLeft);
+            var name = UiKit.Input(card, "Nama rekaman"); UiKit.Anchor((RectTransform)name.transform, .21f, .79f, .95f, .88f);
+            name.text = RecordName; name.onValueChanged.AddListener(v => RecordName = v);
+            Lbl(card, "Lama rekam", 22, .05f, .68f, .26f, .77f, TextAnchor.MiddleLeft);
+            Btn(card, "-", () => ChangeSeconds(-1), .27f, .68f, .38f, .77f, false, null, 60);
+            secondsText = Lbl(card, "", 26, .38f, .68f, .62f, .77f); secondsText.font = UiKit.Bold;
+            Btn(card, "+", () => ChangeSeconds(1), .62f, .68f, .73f, .77f, false, null, 60);
+            ChangeSeconds(0);
+            // The colours of the gloves and socks: looked for while recording (the calibration fits them to the light).
+            gloveSwatch = ColourRow(card, "Sarung tangan", .57f, ChangeGloveColour);
+            sockSwatch = ColourRow(card, "Kaus kaki", .46f, ChangeSockColour);
+            ShowColours();
+            Lbl(card,
+                "1. Pakai sarung tangan dan kaus kaki dengan warna yang dipilih di atas.\n" +
+                "2. Berdiri di dalam garis, rentangkan tangan, diam 5 detik. Warnanya dikenali di sini.\n" +
+                "3. Setelah hitungan mundur, bergerak bebas sampai waktu habis:\n" +
+                "    geser kiri atau kanan  →  batu di jalur lain\n" +
+                "    lompat  →  kayu        merunduk  →  batu gantung\n" +
+                "    tahan tangan di atas atau samping  →  bintang tangan\n" +
+                "    langkahkan satu kaki ke samping  →  bintang kaki",
+                18, .06f, .16f, .94f, .44f, TextAnchor.UpperLeft);
+            Btn(card, "Mulai rekam", StartRecording, .3f, .03f, .7f, .14f, true, "play");
+            MotionUi.Close(s, Close);
+        }
+        Text secondsText;
+        (Image swatch, Text name) gloveSwatch, sockSwatch;
+        (Image, Text) ColourRow(RectTransform card, string label, float y, Action<int> change)
+        {
+            Lbl(card, label, 22, .05f, y, .26f, y + .09f, TextAnchor.MiddleLeft);
+            Btn(card, "-", () => change(-1), .27f, y, .38f, y + .09f, false, null, 60);
+            var swatch = UiKit.Panel("Colour", card, Color.white); UiKit.Anchor(swatch, .39f, y + .01f, .61f, y + .08f);
+            var name = Lbl(swatch, "", 22, 0, 0, 1, 1, color: Color.white); name.font = UiKit.Bold;
+            var o = name.gameObject.AddComponent<Outline>(); o.effectColor = new Color(0, 0, 0, .6f); o.effectDistance = new Vector2(2, -2);
+            Btn(card, "+", () => change(1), .62f, y, .73f, y + .09f, false, null, 60);
+            return (swatch.GetComponent<Image>(), name);
+        }
+        void ShowColours()
+        {
+            void Show((Image swatch, Text name) row, string colour)
+            {
+                if (row.swatch == null) return;
+                row.swatch.color = Color.HSVToRGB(ColorTracker.Hue(colour) / 360f, .85f, .95f); row.name.text = colour;
+            }
+            Show(gloveSwatch, ColorTracker.GloveColour); Show(sockSwatch, ColorTracker.SockColour);
+        }
+        // The next (or previous) colour, never the same as the other one.
+        static string Step(string colour, string other, int steps)
+        {
+            int n = ColorTracker.Colours.Length, i = Mathf.Max(0, ColorTracker.ColourIndex(colour));
+            do i = ((i + steps) % n + n) % n; while (ColorTracker.Colours[i].name == other);
+            return ColorTracker.Colours[i].name;
+        }
+        public void ChangeGloveColour(int steps) { ColorTracker.GloveColour = Step(ColorTracker.GloveColour, ColorTracker.SockColour, steps); ShowColours(); }
+        public void ChangeSockColour(int steps) { ColorTracker.SockColour = Step(ColorTracker.SockColour, ColorTracker.GloveColour, steps); ShowColours(); }
+        public void ChangeSeconds(int steps)
+        {
+            RecordSeconds = Mathf.Clamp(RecordSeconds + steps * StepSeconds, MinSeconds, MaxSeconds);
+            if (secondsText != null) secondsText.text = RecordSeconds + " detik";
+        }
+
+        // Opens the recording screen; afterwards back to the recordings, or to the editor with the new recording
+        // chosen for the block.
+        public void StartRecording()
+        {
+            root.gameObject.SetActive(false);
+            var host = new GameObject("Rekam Gerakan"); host.transform.SetParent(transform, false);
+            Recorder = host.AddComponent<RecorderGame>();
+            Recorder.Duration = RecordSeconds; Recorder.RecordingName = string.IsNullOrWhiteSpace(RecordName) ? "Gerakanku" : RecordName.Trim();
+            Recorder.GloveHue = ColorTracker.Hue(ColorTracker.GloveColour); Recorder.SockHue = ColorTracker.Hue(ColorTracker.SockColour);
+            MotionRecording made = null;
+            Recorder.Saved = r => made = r;
+            Recorder.Begin(Background, "Rekam Gerakan", () =>
+            {
+                Recorder = null; root.gameObject.SetActive(true);
+                if (made != null) RecordName = "";
+                if (made != null && Picking && Editing != null && Selected >= 0) PickRecording(made);
+                else ShowRecordings(Picking);
+            });
+        }
+
+        // 4. The editor.
+        public void Edit(MotionLevel level) => Edit(level, (level.blocks ?? new List<LevelBlock>()).Count - 1, false);
+        // Back on the editor after choosing a recording: the same level, block and unsaved changes.
+        void Reopen() { if (Editing != null) Edit(Editing, Selected, Dirty); }
+        void Edit(MotionLevel level, int selected, bool dirty)
+        {
+            var s = NewScreen("Editor"); Editing = level; level.blocks ??= new List<LevelBlock>(); Selected = Mathf.Min(selected, level.blocks.Count - 1); Dirty = false;
             // Top bar: back, name, length, save, play.
             Btn(s, "Kembali", () => (back ?? ShowMap)(), .01f, .895f, .115f, .975f, false, "previous");
             var name = UiKit.Input(s, "Nama level"); UiKit.Anchor((RectTransform)name.transform, .125f, .895f, .45f, .975f);
@@ -222,6 +376,7 @@ namespace FamilyAdventure.Presentation
             var paletteScroll = paletteFrame.gameObject.AddComponent<ScrollRect>(); paletteScroll.viewport = paletteView; paletteScroll.content = grid;
             paletteScroll.horizontal = false; paletteScroll.vertical = true; paletteScroll.movementType = ScrollRect.MovementType.Clamped; paletteScroll.scrollSensitivity = 34;
             foreach (var kind in LevelBlocks.All) KindButton(grid, kind);
+            KindButton(grid, LevelBlocks.Recorded);
 
             // The chosen block: what the child does, difficulty and count.
             detail = Box("Detail", s, new Color(.08f, .16f, .12f, .85f), .61f, .42f, .99f, .88f);
@@ -247,6 +402,7 @@ namespace FamilyAdventure.Presentation
             order.gameObject.AddComponent<ContentSizeFitter>().horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
             orderScroll = frame.gameObject.AddComponent<ScrollRect>(); orderScroll.viewport = viewport; orderScroll.content = order;
             orderScroll.horizontal = true; orderScroll.vertical = false; orderScroll.movementType = ScrollRect.MovementType.Clamped; orderScroll.scrollSensitivity = 34;
+            if (dirty) { Dirty = true; status.text = "Belum disimpan"; }
             Refresh();
         }
         void KindButton(Transform grid, BlockKind kind)
@@ -294,6 +450,23 @@ namespace FamilyAdventure.Presentation
                 Lbl(detail, "Susun level dari blok permainan. Setiap blok punya tingkat (Mudah, Sedang, Sulit) dan jumlah.", 22, .06f, .2f, .94f, .8f, color: Color.white);
                 return;
             }
+            if (kind.recorded)
+            {
+                // A recorded block: which recording, and how fast it plays.
+                var rec = RecordingLibrary.Load(block.recording);
+                Thumb(detail, kind, .04f, .66f, .4f, .96f);
+                Lbl(detail, kind.name, 28, .43f, .8f, .98f, .96f, TextAnchor.MiddleLeft, Color.white).font = UiKit.Bold;
+                Lbl(detail, rec != null ? $"{rec.name}  ·  {MotionLevel.Minutes(kind.Estimate(block))}" : "Belum ada rekaman", 18, .43f, .67f, .98f, .8f, TextAnchor.MiddleLeft, new Color(1, .92f, .75f));
+                Lbl(detail, rec != null ? "Isi: " + rec.Summary() + "." : "Ketuk Pilih rekaman, lalu pilih rekaman atau rekam gerakan baru.", 19, .04f, .42f, .96f, .64f, TextAnchor.UpperLeft, Color.white);
+                Lbl(detail, "Tingkat", 20, .04f, .27f, .22f, .39f, TextAnchor.MiddleLeft, Color.white);
+                for (int d = 0; d < 3; d++)
+                {
+                    int level = d; float x0 = .23f + d * .25f;
+                    Btn(detail, $"{LevelBlocks.DifficultyNames[d]} {Mathf.RoundToInt(MotionRecording.Speed(d) * 100)}%", () => SetDifficulty(level), x0, .26f, x0 + .24f, .4f, d == block.difficulty, null, 56);
+                }
+                Btn(detail, "Pilih rekaman", () => ShowRecordings(true), .04f, .05f, .98f, .21f, false, "hand", 60);
+                return;
+            }
             Thumb(detail, kind, .04f, .66f, .4f, .96f);
             Lbl(detail, kind.name, 28, .43f, .8f, .98f, .96f, TextAnchor.MiddleLeft, Color.white).font = UiKit.Bold;
             Lbl(detail, MotionLevel.Minutes(kind.Estimate(block)) + " · " + block.count + " " + kind.unit, 18, .43f, .67f, .98f, .8f, TextAnchor.MiddleLeft, new Color(1, .92f, .75f));
@@ -318,7 +491,11 @@ namespace FamilyAdventure.Presentation
             int at = Selected >= 0 ? Selected + 1 : Editing.blocks.Count;
             // A new block starts at the difficulty of the chosen one (Sedang on an empty level).
             int difficulty = Selected >= 0 ? Editing.blocks[Selected].difficulty : 1;
-            Editing.blocks.Insert(at, new LevelBlock(id, difficulty, kind.defaultCount)); Selected = at; Changed();
+            // A recorded block starts with the newest recording; with none yet, the recordings open to make one.
+            var block = new LevelBlock(id, difficulty, kind.defaultCount);
+            if (kind.recorded) { var newest = RecordingLibrary.Saved(); if (newest.Count > 0) block.recording = newest[0].id; }
+            Editing.blocks.Insert(at, block); Selected = at; Changed();
+            if (kind.recorded && string.IsNullOrEmpty(block.recording)) { ShowRecordings(true); return; }
             // Keep the new card in view.
             if (orderScroll != null && at == Editing.blocks.Count - 1) { Canvas.ForceUpdateCanvases(); orderScroll.horizontalNormalizedPosition = 1; }
         }
@@ -336,7 +513,7 @@ namespace FamilyAdventure.Presentation
         public void ChangeCount(int delta)
         {
             if (Editing == null || Selected < 0) return;
-            var b = Editing.blocks[Selected];
+            var b = Editing.blocks[Selected]; if (LevelBlocks.Find(b.kind)?.recorded == true) return;
             int count = Mathf.Clamp(b.count + delta, LevelBlock.MinCount, LevelBlock.MaxCount);
             if (count != b.count) { b.count = count; Changed(); }
         }
@@ -349,7 +526,7 @@ namespace FamilyAdventure.Presentation
         public void DuplicateSelected()
         {
             if (Editing == null || Selected < 0) return;
-            var b = Editing.blocks[Selected]; Editing.blocks.Insert(Selected + 1, new LevelBlock(b.kind, b.difficulty, b.count)); Selected++; Changed();
+            var b = Editing.blocks[Selected]; Editing.blocks.Insert(Selected + 1, new LevelBlock(b.kind, b.difficulty, b.count) { recording = b.recording }); Selected++; Changed();
         }
         public void RemoveSelected()
         {
@@ -360,6 +537,7 @@ namespace FamilyAdventure.Presentation
         {
             if (Editing == null) return false;
             if (Editing.blocks.Count == 0) { status.text = "Tambahkan blok dulu"; return false; }
+            if (Editing.blocks.Exists(b => LevelBlocks.Find(b.kind)?.recorded == true && RecordingLibrary.Load(b.recording) == null)) { status.text = "Pilih rekaman dulu"; return false; }
             bool example = Editing.IsExample;
             if (!LevelLibrary.Save(Editing)) { status.text = "Gagal menyimpan"; return false; }
             Dirty = false; status.text = example ? "Level bawaan diubah" : "Tersimpan!";

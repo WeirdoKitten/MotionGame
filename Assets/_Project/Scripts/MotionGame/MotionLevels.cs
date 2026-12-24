@@ -15,7 +15,13 @@ namespace FamilyAdventure.Presentation
         public int game, variant, defaultCount;
         // Rough seconds per item at Easy, Medium and Hard (for the length shown on the editor).
         public float[] seconds;
-        public float Estimate(LevelBlock b) => Mathf.Clamp(b.count, LevelBlock.MinCount, LevelBlock.MaxCount) * seconds[Mathf.Clamp(b.difficulty, 0, 2)];
+        // The block plays a recording made with the camera (LevelBlock.recording); it lasts as long as that.
+        public bool recorded;
+        public float Estimate(LevelBlock b)
+        {
+            if (recorded) { var r = RecordingLibrary.Load(b.recording); return r != null ? r.PlayLength(b.difficulty) : 0; }
+            return Mathf.Clamp(b.count, LevelBlock.MinCount, LevelBlock.MaxCount) * seconds[Mathf.Clamp(b.difficulty, 0, 2)];
+        }
     }
 
     public static class LevelBlocks
@@ -43,10 +49,17 @@ namespace FamilyAdventure.Presentation
             Kind("lompat-merunduk", "Lompat & Merunduk", LevelGame.JumpDuck, (int)JumpDuckMechanic.Kind.Mixed, 6, "rintangan",
                 "Kayu dan batu gantung datang bergantian. Anak memilih melompat atau merunduk.", "bg-jump", 3.1f, 2.2f, 1.7f),
         };
+        // Moves recorded with the camera (Rekam Gerakan). Not one of the pattern blocks above: it has no count,
+        // its difficulty is how fast the recording plays, and the built-in levels do not use it.
+        public static readonly BlockKind Recorded = new BlockKind
+        {
+            id = "rekaman", name = "Gerakan Rekaman", game = LevelGame.Recorded, defaultCount = 1, unit = "gerakan", recorded = true, background = "bg-jump", seconds = new float[] { 0, 0, 0 },
+            description = "Gerakan yang direkam dengan kamera menjadi bintang, batu, dan rintangan. Tingkat mengatur kecepatannya.",
+        };
         static readonly Dictionary<string, BlockKind> byId = new Dictionary<string, BlockKind>();
         public static BlockKind Find(string id)
         {
-            if (byId.Count == 0) foreach (var k in All) byId[k.id] = k;
+            if (byId.Count == 0) { foreach (var k in All) byId[k.id] = k; byId[Recorded.id] = Recorded; }
             return id != null && byId.TryGetValue(id, out var kind) ? kind : null;
         }
         public static readonly string[] DifficultyNames = { "Mudah", "Sedang", "Sulit" };
@@ -59,6 +72,8 @@ namespace FamilyAdventure.Presentation
         // 0 Mudah, 1 Sedang, 2 Sulit.
         public int difficulty = 1;
         public int count;
+        // The recording a recorded block plays (its id), empty for the other blocks.
+        public string recording = "";
         public LevelBlock() { }
         public LevelBlock(string kind, int difficulty, int count) { this.kind = kind; this.difficulty = difficulty; this.count = count; }
     }
@@ -205,11 +220,11 @@ namespace FamilyAdventure.Presentation
     // show for a moment on the block's own background; the block ends when its items are done.
     public sealed class LevelGame : MotionGame
     {
-        public const int Star = 0, Line = 1, Rock = 2, JumpDuck = 3;
+        public const int Star = 0, Line = 1, Rock = 2, JumpDuck = 3, Recorded = 4;
         public const float IntroTime = 2.5f;
         // Set before Begin; the first built-in level if not set.
         public MotionLevel Level;
-        readonly MotionMechanic[] mechanics = { new StarMechanic(), new LineMechanic(), new RockMechanic(), new JumpDuckMechanic() };
+        readonly MotionMechanic[] mechanics = { new StarMechanic(), new LineMechanic(), new RockMechanic(), new JumpDuckMechanic(), new RecordedMechanic() };
         public IReadOnlyList<MotionMechanic> Mechanics => mechanics;
         public int BlockIndex { get; private set; }
         public MotionMechanic Current { get; private set; }
@@ -270,21 +285,32 @@ namespace FamilyAdventure.Presentation
         void NextBlock()
         {
             BlockIndex++;
-            while (BlockIndex < Level.blocks.Count && LevelBlocks.Find(Level.blocks[BlockIndex].kind) == null) BlockIndex++;
+            // Unknown blocks, and recorded blocks whose recording is gone or has nothing in it, are left out.
+            MotionRecording recording = null;
+            for (; BlockIndex < Level.blocks.Count; BlockIndex++)
+            {
+                var kind = LevelBlocks.Find(Level.blocks[BlockIndex].kind);
+                if (kind == null) continue;
+                if (!kind.recorded) break;
+                recording = RecordingLibrary.Load(Level.blocks[BlockIndex].recording);
+                if (recording != null && recording.events.Count > 0) break;
+            }
             if (BlockIndex >= Level.blocks.Count) { Complete = true; EndNow(); return; }
             var block = Level.blocks[BlockIndex];
             CurrentKind = LevelBlocks.Find(block.kind);
             Current = mechanics[CurrentKind.game];
             Current.Difficulty = (Difficulty)Mathf.Clamp(block.difficulty, 0, 2);
             Current.Count = Mathf.Clamp(block.count, LevelBlock.MinCount, LevelBlock.MaxCount);
+            string title = CurrentKind.name;
             switch (Current)
             {
                 case StarMechanic s: s.Where = (StarMechanic.Spots)CurrentKind.variant; break;
                 case RockMechanic r: r.Pattern = (RockMechanic.Kind)CurrentKind.variant; break;
                 case JumpDuckMechanic j: j.Pattern = (JumpDuckMechanic.Kind)CurrentKind.variant; break;
+                case RecordedMechanic m: m.Recording = recording; title = recording.name; break;
             }
-            SetBackground(CurrentKind.background);
-            introText.text = $"Bagian {BlockIndex + 1} dari {Level.blocks.Count}\n{CurrentKind.name}";
+            SetBackground(Current is RecordedMechanic ? Current.Background : CurrentKind.background);
+            introText.text = $"Bagian {BlockIndex + 1} dari {Level.blocks.Count}\n{title}";
             introText.gameObject.SetActive(true);
             Cue(Current.Instruction, IntroTime + 2.5f);
             introLeft = IntroTime;

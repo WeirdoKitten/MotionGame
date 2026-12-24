@@ -11,12 +11,14 @@ Kode:
 - `LevelStudio.cs`: peta level dan editor.
 - Tes: `Tests/PlayMode/LevelPlayTests.cs`.
 
+Selain blok pola, ada blok **Gerakan Rekaman**: gerakan yang direkam guru dengan kamera menjadi bintang, batu, dan rintangan. Penjelasannya ada di [docs/55](55%20REKAM%20GERAKAN.md).
+
 ## Cara memakai (guru / orang tua)
 
 1. Di menu misi pilih kartu **Petualangan Gerak**. Muncul **peta level**:
    - Di atas ada level bawaan 1 sampai 10, dari mudah ke sulit, dalam dua baris. Level 1 terbuka sejak awal, dan level berikutnya terbuka setelah level sebelumnya selesai dimainkan. Di bawah setiap level tertulis bintang terbaik, ditambah "Diubah" kalau isinya sudah diubah guru.
    - Mengetuk sebuah level membuka panel berisi isi level (blok, tingkat, jumlah) dan tombol **Mainkan**, **Ubah**, dan **Kembalikan ke bawaan** (hanya muncul kalau level sudah diubah, dan perlu diketuk dua kali). Level yang masih terkunci tetap bisa diubah, tetapi belum bisa dimainkan.
-   - Di bawah peta ada tombol **Level buatanku (jumlah)** dan **Buat level baru**. Level buatanku punya layar sendiri yang menampilkan semua level buatan guru (jumlahnya tidak dibatasi, dan daftarnya bisa di-scroll), dengan tombol Mainkan, Ubah, dan Hapus.
+   - Di bawah peta ada tombol **Level buatanku (jumlah)**, **Rekam gerakan** (lihat [docs/55](55%20REKAM%20GERAKAN.md)), dan **Buat level baru**. Level buatanku punya layar sendiri yang menampilkan semua level buatan guru (jumlahnya tidak dibatasi, dan daftarnya bisa di-scroll), dengan tombol Mainkan, Ubah, dan Hapus.
 2. **Buat level baru**, atau **Ubah** level bawaan maupun level buatan sendiri.
 3. Di layar editor:
    - Ketuk blok di kotak kiri atas. Blok masuk ke **Urutan level** setelah blok yang sedang dipilih, dengan tingkat yang sama seperti blok itu (Sedang kalau level masih kosong).

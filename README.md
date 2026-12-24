@@ -15,18 +15,18 @@ Motion Game berasal dari game **Family Adventure** karya [AIKABAYAN](https://git
 | Avoid the Rock | Bergeser (shift) | Batu datang ke satu atau dua dari tiga jalur; geser badan ke jalur yang aman. |
 | Jump & Duck | Melompat dan merunduk | Gelondongan kayu datang di bawah (lompat), batu gantung datang setinggi kepala (merunduk). Dinilai dari pinggul, lutut, dan mata kaki hasil pose. |
 | Senam Kreasi | Rangkaian gerakan senam | Guru atau orang tua menyusun senam di layar editor dari 15 gerakan jadi (angkat tangan, rentang, pinggang, tepuk, lutut, jalan di tempat, langkah, jongkok, lompat, tengok), mengatur ketukan dan tempo, lalu memainkannya. Kakak senam memperagakan; tiap pose kunci yang tercapai memberi bintang. Lihat [docs/53](docs/53%20SENAM%20KREASI.md). |
-| Petualangan Gerak | Gabungan keempat permainan | Peta level dari mudah ke sulit, dan editor level: guru menyusun blok permainan (misalnya Bintang Tangan, Batu Zigzag, Lompat), memilih tingkat Mudah/Sedang/Sulit dan jumlahnya, lalu memainkannya berurutan dalam satu sesi. Lihat [docs/54](docs/54%20PETUALANGAN%20GERAK.md). |
+| Petualangan Gerak | Gabungan keempat permainan | Peta level dari mudah ke sulit, dan editor level: guru menyusun blok permainan (misalnya Bintang Tangan, Batu Zigzag, Lompat), memilih tingkat Mudah/Sedang/Sulit dan jumlahnya, lalu memainkannya berurutan dalam satu sesi. Guru juga bisa **merekam gerakannya dengan kamera** (memakai sarung tangan dan kaus kaki berwarna): geser, lompat, merunduk, dan raihan berubah menjadi batu, rintangan, dan bintang. Lihat [docs/54](docs/54%20PETUALANGAN%20GERAK.md) dan [docs/55](docs/55%20REKAM%20GERAKAN.md). |
 
 Setiap ronde: kalibrasi (anak berdiri di dalam garis dengan tangan terentang dan diam 5 detik), hitung mundur, main 60 detik (Senam Kreasi dan Petualangan Gerak: sepanjang senam atau levelnya), lalu layar hasil. Tidak ada game over; meleset hanya diberi isyarat ringan.
 
 ## Pipeline computer vision
 
-1. **Kamera** – `WebCamTexture` membuka kamera depan pada 320x240, 30 fps (izin diminta melalui `MobilePermissions`).
+1. **Kamera** – `WebCamTexture` membuka kamera depan pada 640x480, 30 fps (izin diminta melalui `MobilePermissions`). Resolusi ini cukup supaya anak yang berdiri jauh tetap terbaca tajam oleh model pose.
 2. **Frame differencing** (`MotionSensor`) – tiap frame diperkecil menjadi grid abu-abu 40x30, dibandingkan dengan frame sebelumnya, lalu nilai gerak per sel meluruh seiring waktu. Grid dicerminkan seperti cermin.
 3. **Estimasi pose** (`PoseTracker`, Unity Inference Engine, backend CPU):
    - **BlazePose** (Google MediaPipe): detektor orang + landmarker 33 titik.
    - **MoveNet Lightning** (Google): satu jaringan 17 titik, lebih cepat.
-   Bila pose terdeteksi, tangan, kaki, dan pinggul dipakai langsung; frame differencing menjadi cadangan.
+   Bila pose terdeteksi, tangan, kaki, dan pinggul dipakai langsung; frame differencing menjadi cadangan. Tangan adalah titik tengah pergelangan, jari telunjuk, dan kelingking, dan kaki adalah titik tengah tumit dan ujung kaki (BlazePose). Posisi tangan, kaki, dan sendi dihaluskan dengan One Euro Filter supaya tidak bergetar.
 4. **Cadangan tanpa kamera** – gerakan mouse atau sentuhan dihitung sebagai gerak, sehingga game tetap bisa dicoba dan diuji.
 
 Tombol **Deteksi** di menu misi berganti antara BlazePose, MoveNet, dan gerak kamera saja, untuk membandingkan ketiganya (Jump & Duck paling baik dengan model pose, karena membutuhkan lutut dan mata kaki). Waktu inferensi per frame tampil di pojok kanan bawah saat bermain.
@@ -72,6 +72,8 @@ docs/
   10 MOTION GAME.md     Aturan produk Motion Game
   47 MOTION GAMES.md    Catatan implementasi
   53 SENAM KREASI.md    Editor senam: template gerakan, aturan, penilaian, format file
+  54 PETUALANGAN GERAK.md  Editor level: blok permainan, tingkat, level bawaan, format file
+  55 REKAM GERAKAN.md   Blok dari rekaman kamera: penanda warna, aturan gerakan, format file
   motion/               GDD keempat permainan dan sheet konsep aset
 Tools/
   Slice-Motion-Games.py Memotong sheet sumber menjadi sprite di Resources/Motion

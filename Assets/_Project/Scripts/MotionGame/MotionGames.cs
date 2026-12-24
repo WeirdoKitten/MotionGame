@@ -155,6 +155,11 @@ namespace FamilyAdventure.Presentation
         internal void SetBackground(string sprite) { if (background != null) background.sprite = MotionUi.Sprite(sprite); }
         // Once, when the result screen opens.
         protected virtual void Finished() { }
+        // A game that shows its own end screen (the recorder) gets no star result box.
+        protected virtual bool OwnResult => false;
+        // The stars on the hands and feet found by the pose model (the recorder shows its own markers).
+        protected virtual bool ShowLimbs => true;
+        internal RectTransform Root => root;
         RectTransform root, doneBox;
         Text countdown, scoreText, cue;
         Image timerFill;
@@ -243,9 +248,41 @@ namespace FamilyAdventure.Presentation
             var bar = UiKit.Panel("Still bar", guide, new Color(1, 1, 1, .6f)); UiKit.Anchor(bar, .3f, .015f, .7f, .05f);
             guideFill = UiKit.Panel("Fill", bar, new Color(.4f, .9f, .5f)).GetComponent<Image>(); UiKit.Anchor(guideFill.rectTransform, 0, 0, 0, 1, 3);
         }
+        // Calibration problems shorter than this (the pose model missing a joint for a moment, a hand that
+        // trembles) pause the still bar; longer ones start it again.
+        public const float CalibrationGrace = .6f;
+        // With a pose, standing still means every body point stays within this many torso lengths of its own
+        // recent average (the pose shakes by much less; lowering an arm or stepping is much more).
+        public const float StillReach = .3f;
+        float trouble, restPose = -1; bool restPrimed, restStill;
+        readonly Vector2[] rest = new Vector2[PoseResult.Joints];
+        readonly Vector2[] limbAt = new Vector2[4]; readonly float[] limbLost = new float[4];
+        static readonly BodyJoint[] StillJoints = { BodyJoint.Nose, BodyJoint.LeftWrist, BodyJoint.RightWrist, BodyJoint.LeftHip, BodyJoint.RightHip, BodyJoint.LeftAnkle, BodyJoint.RightAnkle };
+        bool PoseStill()
+        {
+            var p = Sensor.Pose;
+            if (Sensor.PoseSeenAt == restPose) return restStill;
+            restPose = Sensor.PoseSeenAt;
+            float aspect = Sensor.Aspect;
+            var shoulders = (p.joints[(int)BodyJoint.LeftShoulder] + p.joints[(int)BodyJoint.RightShoulder]) * .5f;
+            var hips = (p.joints[(int)BodyJoint.LeftHip] + p.joints[(int)BodyJoint.RightHip]) * .5f;
+            float torso = Mathf.Max(.05f, new Vector2((shoulders.x - hips.x) * aspect, shoulders.y - hips.y).magnitude);
+            bool still = true;
+            foreach (var joint in StillJoints)
+            {
+                int j = (int)joint; if (!p.jointSeen[j]) continue;
+                if (!restPrimed) rest[j] = p.joints[j];
+                var d = p.joints[j] - rest[j]; d.x *= aspect;
+                if (d.magnitude > StillReach * torso) still = false;
+                rest[j] = Vector2.Lerp(rest[j], p.joints[j], .25f);
+            }
+            restPrimed = true; restStill = still;
+            return still;
+        }
         void StartCalibration()
         {
             State = Phase.Calibrate; Calibration = 0; Present = false; guide.gameObject.SetActive(true); countdown.gameObject.SetActive(false);
+            trouble = 0; restPrimed = false; restPose = -1;
             cue.text = "Masuk ke dalam garis dan lambaikan tangan!";
             Sensor.Ignore = default;
         }
@@ -295,10 +332,16 @@ namespace FamilyAdventure.Presentation
             float dt = Time.unscaledDeltaTime;
             bool pose = Sensor.PoseActive;
             modelText.text = Sensor.Model.HasValue ? Sensor.Model.Value + (pose ? $"  {Sensor.Pose.milliseconds:0} ms" : "  mencari...") : (Sensor.HasCamera ? "Gerak kamera" : "Tanpa kamera");
+            // The hand and foot marks glide after the pose (it shakes a little from frame to frame) and stay a
+            // moment when a hand or foot is missed once.
             for (int i = 0; i < 4; i++)
             {
-                bool show = pose && Sensor.Pose.seen[i]; limbMarks[i].gameObject.SetActive(show);
-                if (show) { var r = limbMarks[i].rectTransform; r.anchorMin = r.anchorMax = Sensor.Pose.limbs[i]; r.anchoredPosition = Vector2.zero; }
+                bool seen = pose && Sensor.Pose.seen[i];
+                limbLost[i] = seen ? 0 : limbLost[i] + dt;
+                bool show = ShowLimbs && pose && limbLost[i] < .3f;
+                if (seen) limbAt[i] = limbMarks[i].gameObject.activeSelf ? Vector2.Lerp(limbAt[i], Sensor.Pose.limbs[i], 1 - Mathf.Exp(-dt * 12)) : Sensor.Pose.limbs[i];
+                limbMarks[i].gameObject.SetActive(show);
+                if (show) { var r = limbMarks[i].rectTransform; r.anchorMin = r.anchorMax = limbAt[i]; r.anchoredPosition = Vector2.zero; }
             }
             if (cueTime > 0 && (cueTime -= dt) <= 0) cue.text = State == Phase.Play ? Instruction : cue.text;
             if (State == Phase.Calibrate)
@@ -311,9 +354,23 @@ namespace FamilyAdventure.Presentation
                     if (Sensor.Total(inside) > PresenceMotion || Sensor.PoseActive) { Present = true; cue.text = Still; }
                     Calibration = 0;
                 }
-                else if (!InPlace()) { Calibration = 0; cue.text = WholeBody ? "Berdiri di dalam garis, rentangkan tangan, kepala sampai kaki terlihat!" : "Berdiri di dalam garis dan rentangkan tangan!"; }
-                else if (Sensor.Total() > StillLimit) Calibration = 0;
-                else { Calibration += dt; cue.text = Still; }
+                else
+                {
+                    // With a pose the stillness is judged on the body itself (each point near where it has been);
+                    // camera motion alone also counts trembling, light changes and the room.
+                    bool placed = InPlace(), still = Sensor.PoseActive ? PoseStill() : Sensor.Total() <= StillLimit;
+                    if (placed && still) { trouble = 0; Calibration += dt; cue.text = Still; }
+                    else
+                    {
+                        // A short problem (a joint missed for a moment, a small wobble) only pauses the bar.
+                        trouble += dt;
+                        if (trouble > CalibrationGrace)
+                        {
+                            Calibration = 0;
+                            cue.text = !placed ? (WholeBody ? "Berdiri di dalam garis, rentangkan tangan, kepala sampai kaki terlihat!" : "Berdiri di dalam garis dan rentangkan tangan!") : "Tahan, jangan bergerak dulu!";
+                        }
+                    }
+                }
                 guideFill.rectTransform.anchorMax = new Vector2(Mathf.Clamp01(Calibration / CalibrationTime), 1);
                 if (Present) Calibrating();
                 if (Calibration >= CalibrationTime)
@@ -343,6 +400,7 @@ namespace FamilyAdventure.Presentation
         {
             State = Phase.Done; cue.text = "";
             foreach (Transform child in area) child.gameObject.SetActive(false);
+            if (OwnResult) { Finished(); return; }
             doneBox = UiKit.Panel("Result", root, UiKit.Paper); UiKit.Anchor(doneBox, .3f, .22f, .7f, .72f);
             var banner = UiKit.Banner(doneBox, "Hebat!", 52); var plate = (RectTransform)banner.transform.parent;
             plate.anchorMin = new Vector2(.12f, .86f); plate.anchorMax = new Vector2(.88f, 1.12f); plate.offsetMin = plate.offsetMax = Vector2.zero;
@@ -352,9 +410,9 @@ namespace FamilyAdventure.Presentation
             var back = UiKit.Button(doneBox, "Misi lain", Quit, false, 72, "home"); back.name = "Back"; UiKit.Anchor((RectTransform)back.transform, .52f, .07f, .95f, .3f);
             Finished();
         }
-        void Restart()
+        protected internal void Restart()
         {
-            Destroy(doneBox.gameObject);
+            if (doneBox != null) Destroy(doneBox.gameObject);
             foreach (Transform child in area) Destroy(child.gameObject);
             Score = 0; StartCalibration();
             Setup();

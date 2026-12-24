@@ -97,6 +97,11 @@ namespace FamilyAdventure.Presentation
     {
         public enum Kind { Mixed, JumpOnly, DuckOnly }
         public Kind Pattern = Kind.Mixed;
+        // A recorded block sends the obstacles itself (Launch) at the times of the recording, toward where the
+        // child stands (Aim, screen x; the middle when not set).
+        public bool Scheduled;
+        public System.Func<float> Aim;
+        float X => Aim != null ? Mathf.Clamp(Aim(), .2f, .8f) : .5f;
         public override string Instruction => Pattern == Kind.JumpOnly ? "Lompat melewati kayunya!"
             : Pattern == Kind.DuckOnly ? "Merunduk di bawah batunya!" : "Lompat untuk rintangan bawah, merunduk untuk rintangan atas!";
         public override string Background => "bg-jump";
@@ -159,7 +164,7 @@ namespace FamilyAdventure.Presentation
             Sense();
             jumpTime = Mathf.Max(0, jumpTime - dt); duckTime = Mathf.Max(0, duckTime - dt);
             Indicators();
-            if (MoreToSend && (wait -= dt) <= 0) Spawn();
+            if (!Scheduled && MoreToSend && (wait -= dt) <= 0) Spawn();
             for (int i = obstacles.Count - 1; i >= 0; i--) if (Move(obstacles[i], dt)) { RemoveObstacle(obstacles[i]); obstacles.RemoveAt(i); }
         }
 
@@ -251,7 +256,13 @@ namespace FamilyAdventure.Presentation
             floorPad.color = low ? new Color(1, .25f, .2f, .18f + .17f * blink) : new Color(.4f, 1, .5f, .08f);
             skyPad.color = high ? new Color(1, .85f, .2f, .18f + .17f * blink) : new Color(.6f, .8f, 1, .05f);
             // The star on the body follows the hip: up when jumping, down when ducking.
-            MotionGame.Place(marker.rectTransform, new Vector2(.5f, .45f + Mathf.Clamp(Body.Rise, -.5f, .5f) * .4f), .07f);
+            float x = X;
+            if (Aim != null)
+            {
+                floorPad.rectTransform.anchorMin = new Vector2(x - .2f, .02f); floorPad.rectTransform.anchorMax = new Vector2(x + .2f, .27f);
+                skyPad.rectTransform.anchorMin = new Vector2(x - .2f, .63f); skyPad.rectTransform.anchorMax = new Vector2(x + .2f, .88f);
+            }
+            MotionGame.Place(marker.rectTransform, new Vector2(x, .45f + Mathf.Clamp(Body.Rise, -.5f, .5f) * .4f), .07f);
             marker.color = Body.Up ? new Color(1, .9f, .35f) : Body.Down ? new Color(.5f, 1, .6f) : new Color(.85f, 1, .9f, .9f);
         }
 
@@ -262,6 +273,16 @@ namespace FamilyAdventure.Presentation
             bool high = Pattern == Kind.JumpOnly ? false : Pattern == Kind.DuckOnly ? true : wave < 3 ? wave == 1 : Random.value < .5f;
             if (Pattern == Kind.Mixed && wave >= 3 && run >= 2 && high == lastHigh) high = !high;
             run = high == lastHigh && wave > 0 ? run + 1 : 1; lastHigh = high;
+            Add(high);
+            Sent++;
+            // The pace picks up through the round (a level block: through its obstacles).
+            float through = Count > 0 ? (float)Sent / Count : elapsed / MotionGame.PlayTime;
+            wait = Mathf.Lerp(FirstInterval, LastInterval, through);
+        }
+        // One obstacle now: a hanging rock (high) or a log.
+        public void Launch(bool high) { Add(high); Sent++; lastHigh = high; }
+        void Add(bool high)
+        {
             var o = new Obstacle { high = high };
             if (high)
             {
@@ -272,10 +293,6 @@ namespace FamilyAdventure.Presentation
             // Farther obstacles are drawn behind nearer ones (after the two pads), the vine behind its rock.
             o.image.transform.SetSiblingIndex(2); if (o.vine != null) o.vine.SetSiblingIndex(2);
             obstacles.Add(o);
-            Sent++;
-            // The pace picks up through the round (a level block: through its obstacles).
-            float through = Count > 0 ? (float)Sent / Count : elapsed / MotionGame.PlayTime;
-            wait = Mathf.Lerp(FirstInterval, LastInterval, through);
         }
 
         // Moves one obstacle toward the child and judges it on arrival; true when it is done.
@@ -283,13 +300,13 @@ namespace FamilyAdventure.Presentation
         {
             o.age += dt;
             float t = o.age / Travel, y = Mathf.Lerp(HorizonY, o.high ? HighY : LowY, t), size = Mathf.LerpUnclamped(StartSize, EndSize, t);
-            var point = new Vector2(.5f, y);
+            var point = new Vector2(Mathf.Lerp(.5f, X, t), y);
             if (o.high)
             {
                 // Hangs from a vine and swings a little.
                 MotionGame.Place(o.image.rectTransform, point, size);
                 o.image.rectTransform.localRotation = Quaternion.Euler(0, 0, Mathf.Sin(o.age * 4) * 8);
-                o.vine.anchorMin = new Vector2(.5f, y + size * .35f); o.vine.anchorMax = new Vector2(.5f, 1);
+                o.vine.anchorMin = new Vector2(point.x, y + size * .35f); o.vine.anchorMax = new Vector2(point.x, 1);
                 o.vine.sizeDelta = new Vector2(Mathf.Lerp(3, 9, t), 0); o.vine.anchoredPosition = Vector2.zero;
             }
             else

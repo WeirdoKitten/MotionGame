@@ -92,6 +92,8 @@ namespace FamilyAdventure.Presentation
         const int DetectorSize = 224, LandmarkSize = 256, Anchors = 2254;
         // Landmark indices (MediaPipe pose): index fingers, foot tips, hips, knees and ankles.
         const int LeftIndex = 19, RightIndex = 20, LeftFootTip = 31, RightFootTip = 32, LeftHip = 23, RightHip = 24;
+        // Hands: wrist, little finger, index finger; feet: heel, toes (left hand, right hand, left foot, right foot).
+        static readonly int[][] Limbs = { new[] { 15, 17, LeftIndex }, new[] { 16, 18, RightIndex }, new[] { 29, LeftFootTip }, new[] { 30, RightFootTip } };
         static readonly int[] Legs = { 23, 24, 25, 26, 27, 28 };
         static readonly int[] Body = { 0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28 };
         readonly Worker detector, landmarker;
@@ -143,8 +145,15 @@ namespace FamilyAdventure.Presentation
                 using var points = (landmarker.PeekOutput(landmarkOutput) as Tensor<float>).ReadbackAndClone();
                 Vector2 Point(int k) => Screen(m2.Map(points[5 * k], points[5 * k + 1]), width, height);
                 bool Visible(int k) => points[5 * k + 3] > .5f && points[5 * k + 4] > .5f;
-                int[] limbs = { LeftIndex, RightIndex, LeftFootTip, RightFootTip };
-                for (int i = 0; i < 4; i++) { result.limbs[i] = Point(limbs[i]); result.seen[i] = Visible(limbs[i]); }
+                // A hand is the middle of the wrist, index and little finger; a foot the middle of the heel and the
+                // toes. One small point (a finger tip) shakes a lot when the child stands far from the camera; the
+                // middle of the points that are seen is steadier and still on the hand or foot.
+                for (int i = 0; i < 4; i++)
+                {
+                    var set = Limbs[i]; var sum = Vector2.zero; int n = 0;
+                    foreach (int k in set) if (Visible(k)) { sum += Point(k); n++; }
+                    result.seen[i] = n > 0; result.limbs[i] = n > 0 ? sum / n : Point(set[0]);
+                }
                 for (int i = 0; i < 6; i++) { result.legs[i] = Point(Legs[i]); result.legSeen[i] = Visible(Legs[i]); }
                 for (int i = 0; i < PoseResult.Joints; i++) { result.joints[i] = Point(Body[i]); result.jointSeen[i] = Visible(Body[i]); }
                 result.hips = (Point(LeftHip) + Point(RightHip)) * .5f; result.found = true;

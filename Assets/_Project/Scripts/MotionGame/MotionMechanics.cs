@@ -18,11 +18,14 @@ namespace FamilyAdventure.Presentation
         public int Count;
         // Items sent so far, and how they ended.
         public int Sent { get; protected set; }
-        public int Points { get; private set; }
-        public int Misses { get; private set; }
+        int points, misses;
+        public virtual int Points => points;
+        public virtual int Misses => misses;
         protected bool MoreToSend => Count <= 0 || Sent < Count;
         // Nothing of this mechanic is still on its way (no star, line, rock or obstacle).
         protected abstract bool Idle { get; }
+        // For a mechanic that runs others (a recorded block): nothing of this one is on the screen.
+        public bool Empty => Idle;
         public bool Finished => Count > 0 && Sent >= Count && Idle;
         // 0..1 through the block's items.
         public float Completion => Count > 0 ? Mathf.Clamp01((Sent - (Idle ? 0 : .5f)) / Count) : 0;
@@ -35,14 +38,14 @@ namespace FamilyAdventure.Presentation
         // A new round (before the calibration): forget the child's body.
         public virtual void Reset() { }
         // The mechanic starts sending its items.
-        public virtual void Begin() { Sent = 0; Points = 0; Misses = 0; }
+        public virtual void Begin() { Sent = 0; points = 0; misses = 0; }
         public abstract void Tick(float dt);
         // Removes what is left on the screen.
         public virtual void End() { }
         public virtual void Calibrating() { }
         public virtual void Calibrated() { }
-        protected void Hit() { Points++; Game.AddPoint(); }
-        protected void Miss() { Misses++; }
+        protected void Hit() { points++; Game.AddPoint(); }
+        protected void Miss() { misses++; }
         protected static void Remove(Component c) { if (c != null) Object.Destroy(c.gameObject); }
     }
 
@@ -218,6 +221,8 @@ namespace FamilyAdventure.Presentation
         public enum Kind { Random, Zigzag }
         // Zigzag: two rocks a wave, the free lane swapping between left and right, so the child crosses over.
         public Kind Pattern = Kind.Random;
+        // A recorded block sends the waves itself (Launch) at the times of the recording.
+        public bool Scheduled;
         public override string Instruction => Pattern == Kind.Zigzag ? "Geser badanmu ke kiri dan ke kanan, hindari batunya!" : "Geser badanmu ke kiri atau kanan, hindari batunya!";
         public override string Background => "bg-rock";
         // This game follows the whole body.
@@ -254,7 +259,7 @@ namespace FamilyAdventure.Presentation
                 bool danger = rocks.Exists(r => r.lane == lane && r.age > Travel * .25f);
                 laneMarks[lane].color = danger ? new Color(1, .25f, .2f, .28f + .12f * Mathf.Sin(Time.unscaledTime * 10)) : new Color(.4f, 1, .5f, lane == BodyLane ? .3f : .15f);
             }
-            if (MoreToSend && (wait -= dt) <= 0) Send();
+            if (!Scheduled && MoreToSend && (wait -= dt) <= 0) Send();
             for (int i = rocks.Count - 1; i >= 0; i--)
             {
                 var rock = rocks[i]; rock.age += dt;
@@ -290,6 +295,16 @@ namespace FamilyAdventure.Presentation
             rocks.Clear();
             for (int lane = 0; lane < 3; lane++) { Remove(laneMarks[lane]); laneMarks[lane] = null; }
             Remove(player); player = null;
+        }
+        // One wave now, on every lane but the free one.
+        public void Launch(int free)
+        {
+            for (int lane = 0; lane < 3; lane++)
+            {
+                if (lane == free) continue;
+                rocks.Add(new Rock { image = Game.Sprite("Rock", "rock", new Vector2(Lanes[lane], .75f), .05f), lane = lane });
+            }
+            Sent++;
         }
         public int RockLane => rocks.Count > 0 ? rocks[0].lane : -1;
         public float NextArrival => rocks.Count > 0 ? Travel - rocks[0].age : -1;
