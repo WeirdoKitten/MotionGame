@@ -63,7 +63,7 @@ namespace FamilyAdventure.Presentation
             writer.WriteLine("# started=" + DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss", Inv));
             writer.WriteLine("# device=" + Clean(SystemInfo.deviceModel) + "; os=" + Clean(SystemInfo.operatingSystem) + "; cpu=" + Clean(SystemInfo.processorType));
             writer.WriteLine("# app=" + Application.version + "; unity=" + Application.unityVersion);
-            writer.WriteLine("# model=" + model + "; filter=" + PoseAvatar3D.Filter + "; character=" + CharacterSwitcher.Current + "; avatar=" + (avatar is PoseAvatar3D ? "3D" : "2D")
+            writer.WriteLine("# model=" + model + "; filter=" + PoseAvatar3D.Filter + "; character=" + CharacterSwitcher.Name + "; avatar=" + (avatar is PoseAvatar3D ? "3D" : "2D")
                 + "; pose_interval_s=" + MotionSensor.PoseInterval.ToString(Inv));
             writer.WriteLine("# units: t = seconds since start (end of the model run); *_u,*_v = mirrored screen 0..1 (v up); *_z = relative image depth;");
             writer.WriteLine("#        *_wx,*_wy,*_wz = world landmarks in metres, hip-centred, mirrored (x right, y up, z negative = closer);");

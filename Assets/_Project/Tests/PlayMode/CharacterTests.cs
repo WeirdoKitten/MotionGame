@@ -8,7 +8,7 @@ namespace FamilyAdventure.PlayTests
     // CH_ChibiBoy next to the original kid: humanoid binding, switching, mirror side, joint limits.
     public sealed class CharacterTests
     {
-        AvatarCharacter previousCharacter;
+        AvatarCharacter previousCharacter; bool previousVideo;
         BoneFilterMode previousFilter;
         GameObject canvasGo;
         PoseAvatar3D avatar;
@@ -17,7 +17,7 @@ namespace FamilyAdventure.PlayTests
 
         [SetUp] public void SetUp()
         {
-            previousCharacter = CharacterSwitcher.Current;
+            previousCharacter = CharacterSwitcher.Current; previousVideo = CharacterSwitcher.Video;
             previousFilter = PoseAvatar3D.Filter;
             PoseAvatar3D.Filter = BoneFilterMode.Raw; // no smoothing or locks: each sample shows at once
             CharacterSwitcher.Current = AvatarCharacter.Chibi;
@@ -31,7 +31,7 @@ namespace FamilyAdventure.PlayTests
         [TearDown] public void TearDown()
         {
             Object.Destroy(canvasGo);
-            CharacterSwitcher.Current = previousCharacter;
+            CharacterSwitcher.Current = previousCharacter; CharacterSwitcher.Video = previousVideo;
             PoseAvatar3D.Filter = previousFilter;
         }
 

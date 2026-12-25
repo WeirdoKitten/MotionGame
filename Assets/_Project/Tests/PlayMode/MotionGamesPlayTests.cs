@@ -379,7 +379,7 @@ namespace FamilyAdventure.PlayTests
         [UnityTest] public IEnumerator CameraPreview_ShowsInCalibrationAndHidesInPlayWhenPoseActive()
         {
             var previousModel = MotionSensor.PreferredModel;
-            Texture2D dummyTex = null;
+            Texture2D dummyTex = null; bool wasVideo = CharacterSwitcher.Video; CharacterSwitcher.Video = false;
             try
             {
                 LogAssert.ignoreFailingMessages = true; MotionSensor.AllowCamera = false;
@@ -489,6 +489,23 @@ namespace FamilyAdventure.PlayTests
                 Assert.That(star.PlayAreaVisible, Is.True, "Game pieces shown in play");
                 Assert.That(star.BackgroundBlur, Is.GreaterThan(.95f), "Background blurred while playing");
 
+                // "Video" character: the live camera is the player and no character is drawn; the real
+                // hand in the picture catches the star.
+                CharacterSwitcher.Video = true;
+                for (float t = 0; t < .7f; t += Time.unscaledDeltaTime) { RefreshPose(); yield return null; }
+                Assert.That(star.ShowVideo, Is.True);
+                Assert.That(star.CameraAlpha, Is.GreaterThan(.95f), "Camera shown while playing in video mode");
+                Assert.That(star.AvatarAlpha, Is.LessThan(.05f), "No character in video mode");
+                int before = star.Score;
+                for (float t = 0; t < 4f && star.Score == before; t += Time.unscaledDeltaTime)
+                {
+                    RefreshPose();
+                    if (star.Star != null) { var hand = star.ScreenToCamera(star.StarPoint); SetJoint(PoseJoint.LeftWrist, hand.x, hand.y); }
+                    yield return null;
+                }
+                Assert.That(star.Score, Is.GreaterThan(before), "The real hand in the video catches the star");
+                CharacterSwitcher.Video = false;
+
                 // Pose lost during play: the camera stays hidden and the character keeps playing.
                 for (float t = 0; t < 2.5f; t += Time.unscaledDeltaTime) yield return null;
                 Assert.That(star.CameraAlpha, Is.LessThan(.05f), "Camera stays hidden when pose is lost");
@@ -514,6 +531,7 @@ namespace FamilyAdventure.PlayTests
             {
                 MotionSensor.PreferredModel = previousModel;
                 if (dummyTex != null) Object.Destroy(dummyTex);
+                CharacterSwitcher.Video = wasVideo;
             }
         }
 

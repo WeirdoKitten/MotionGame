@@ -296,6 +296,9 @@ namespace FamilyAdventure.Presentation
         public Rect CameraArea => cameraArea;
         Image cameraBars;
         RawImage backBlur;
+        // The child sees their live camera video while playing: the recorder screen always, the games when the
+        // "Video" character is chosen. The 3D character keeps tracking, hidden.
+        public bool ShowVideo => KeepCamera || CharacterSwitcher.Video;
         // How much of the blurred background shows (1 while playing; 0 when mapping, counting down and done).
         public float BackgroundBlur => backBlur != null && backBlur.texture != null ? backBlur.color.a : 0f;
         // T-pose silhouette shown over the camera while mapping (null until built).
@@ -431,12 +434,16 @@ namespace FamilyAdventure.Presentation
         void FitCameraPicture()
         {
             var tex = preview.texture; var size = root.rect.size;
+            // Video mode while playing: the picture fills the whole screen (cropped, never stretched), so the child's
+            // own body is the player and every target on screen can be reached. Mapping shows it whole.
+            bool fill = ShowVideo && !KeepCamera && State != Phase.Calibrate;
             if (tex == null || tex.width < 16 || tex.height < 16 || size.x < 1 || size.y < 1) cameraArea = new Rect(0, 0, 1, 1);
             else
             {
                 float camera = (float)tex.width / tex.height, screen = size.x / size.y;
-                // Wider camera: full width, bars above and below; narrower camera: full height, bars at the sides.
-                cameraArea = camera > screen ? new Rect(0, (1 - screen / camera) * .5f, 1, screen / camera)
+                // Fit: wider camera gets full width with bars above and below, narrower full height with bars at the
+                // sides. Fill: the other way round, the overflow cropped off-screen.
+                cameraArea = camera > screen != fill ? new Rect(0, (1 - screen / camera) * .5f, 1, screen / camera)
                     : new Rect((1 - camera / screen) * .5f, 0, camera / screen, 1);
             }
             var r = preview.rectTransform;
@@ -451,13 +458,29 @@ namespace FamilyAdventure.Presentation
             return t;
         }
         // Touch test against what the child sees: with a live pose, only the character's (or skeleton's) hands and feet
-        // overlapping the target sprite count. `size` is the target's sprite size (as given to Sprite/Place);
-        // without a pose it falls back to camera motion within `motionRadius`.
+        // overlapping the target sprite count; in video mode the real hands and feet in the picture. `size` is the
+        // target's sprite size (as given to Sprite/Place); without a pose it falls back to camera motion within `motionRadius`.
         protected internal bool Touch(Vector2 uv, float size, float motionRadius, float motionLevel)
         {
+            if (ShowVideo && Sensor.PoseActive) return VideoTouches(uv, size * 450f * .8f);
             if (Avatar != null && Avatar.gameObject.activeInHierarchy && Sensor.PoseActive && Avatar.HasLivePose)
                 return Avatar.Touches(uv, size * 450f * .8f);
             return Sensor.Energy(uv, motionRadius) > motionLevel;
+        }
+        // Hand and foot reach around the wrist and ankle landmarks, as a share of the screen height.
+        public const float VideoLimbReach = .06f;
+        static readonly PoseJoint[] Limbs = { PoseJoint.LeftWrist, PoseJoint.RightWrist, PoseJoint.LeftAnkle, PoseJoint.RightAnkle };
+        bool VideoTouches(Vector2 uv, float radius)
+        {
+            Vector2 size = root.rect.size; float w = size.x > 1 ? size.x : 1440, h = size.y > 1 ? size.y : 900;
+            Vector2 target = new Vector2(uv.x * w, uv.y * h);
+            foreach (var j in Limbs)
+            {
+                if (!Sensor.Pose.jointSeen[(int)j]) continue;
+                Vector2 s = CameraToScreen(Sensor.Pose.joints[(int)j]);
+                if (Vector2.Distance(new Vector2(s.x * w, s.y * h), target) <= radius + VideoLimbReach * h) return true;
+            }
+            return false;
         }
         protected internal void Cue(string text, float seconds = 1.2f) { cue.text = text; cueTime = seconds; }
         // Places a sprite image centred on a normalized point, sized as a fraction of screen height.
@@ -534,7 +557,7 @@ namespace FamilyAdventure.Presentation
             if (preview != null && preview.texture != null)
             {
                 FitCameraPicture();
-                float targetAlpha = State == Phase.Calibrate || KeepCamera ? CameraOpacity : 0f;
+                float targetAlpha = State == Phase.Calibrate || ShowVideo ? CameraOpacity : 0f;
                 preview.color = new Color(1, 1, 1, Mathf.MoveTowards(preview.color.a, targetAlpha, dt * 2f));
                 var bars = cameraBars.color; bars.a = preview.color.a; cameraBars.color = bars;
             }
@@ -545,7 +568,7 @@ namespace FamilyAdventure.Presentation
                 backBlur.color = new Color(1, 1, 1, Mathf.MoveTowards(backBlur.color.a, blur, dt * 2f));
             }
             if (avatarGroup != null)
-                avatarGroup.alpha = State == Phase.Calibrate || KeepCamera ? 0f : Mathf.MoveTowards(avatarGroup.alpha, 1f, dt * 3f);
+                avatarGroup.alpha = State == Phase.Calibrate || ShowVideo ? 0f : Mathf.MoveTowards(avatarGroup.alpha, 1f, dt * 3f);
             if (Avatar != null && Avatar.gameObject.activeSelf) UpdateAvatar(dt);
             if (cueTime > 0 && (cueTime -= dt) <= 0) cue.text = State == Phase.Play ? Instruction : cue.text;
             if (State == Phase.Calibrate)
