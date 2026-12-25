@@ -54,6 +54,10 @@ namespace FamilyAdventure.Presentation
         float pulseClock;
         public Color FillColor(Part p) => fills[(int)p].color;
         readonly bool[] fit = new bool[PartCount];
+        // Seconds each fitting part has been out of shape: a part stays green for a short grace time so one noisy
+        // landmark frame does not break the fit.
+        readonly float[] lost = new float[PartCount];
+        public const float FitGrace = .4f;
         readonly RectTransform figure;
         float scale = 1f; Vector2 origin; // template -> root-local pixels: origin + (t - Figure.min) * scale
         public RectTransform Root { get; private set; }
@@ -87,7 +91,7 @@ namespace FamilyAdventure.Presentation
 
         public void Reset()
         {
-            for (int i = 0; i < PartCount; i++) { fit[i] = false; parts[i].color = Idle; fills[i].color = IdleFill; }
+            for (int i = 0; i < PartCount; i++) { fit[i] = false; lost[i] = 0; parts[i].color = Idle; fills[i].color = IdleFill; }
             AllFit = false; Hint = ""; Holding = false;
         }
 
@@ -137,66 +141,91 @@ namespace FamilyAdventure.Presentation
             }
         }
 
-        // Checks the pose against the silhouette (with some slack once a part fits, so it does not flicker), sets
-        // the hint and recolours the parts. cameraToScreen maps pose points (camera uv) to screen 0..1.
+        // Checks the pose against the T-pose shape, sets the hint and recolours the parts. cameraToScreen maps pose
+        // points (camera uv) to screen 0..1. Each part is judged by the child's own body (torso length as the unit,
+        // body centre as the origin), not by fixed spots in the silhouette, so a taller or shorter child, or one
+        // standing a little off the middle, still fits. A fitting part gets extra slack and a short grace time so
+        // landmark noise does not make it flicker.
         public bool Check(PoseResult pose, System.Func<Vector2, Vector2> cameraToScreen, float dt)
         {
             Layout();
             Vector2 P(PoseJoint j) => Screen01ToTemplate(cameraToScreen(pose.joints[(int)j]));
             bool S(PoseJoint j) => pose.jointSeen[(int)j];
-            float Slack(Part p, float tol) => fit[(int)p] ? tol * 1.3f : tol;
+            // Below-limits grow and above-limits shrink by the slack once a part fits.
+            float Max(Part p, float limit) => fit[(int)p] ? limit * 1.25f : limit;
+            float Min(Part p, float limit) => fit[(int)p] ? limit * .8f : limit;
 
-            fit[(int)Part.Head] = S(PoseJoint.Nose) && Vector2.Distance(P(PoseJoint.Nose), HeadCenter) < HeadRadius + Slack(Part.Head, 55);
-            float tt = Slack(Part.Torso, 85);
             bool torsoSeen = S(PoseJoint.LeftShoulder) && S(PoseJoint.RightShoulder) && S(PoseJoint.LeftHip) && S(PoseJoint.RightHip);
-            fit[(int)Part.Torso] = torsoSeen
-                && Vector2.Distance(P(PoseJoint.LeftShoulder), LeftShoulder) < tt && Vector2.Distance(P(PoseJoint.RightShoulder), RightShoulder) < tt
-                && Vector2.Distance(P(PoseJoint.LeftHip), LeftHip) < tt && Vector2.Distance(P(PoseJoint.RightHip), RightHip) < tt;
-            bool Arm(Part p, PoseJoint elbow, PoseJoint wrist, Vector2 a, Vector2 b)
+            Vector2 shoulders = torsoSeen ? (P(PoseJoint.LeftShoulder) + P(PoseJoint.RightShoulder)) * .5f : Vector2.zero;
+            Vector2 hips = torsoSeen ? (P(PoseJoint.LeftHip) + P(PoseJoint.RightHip)) * .5f : Vector2.zero;
+            float torsoLen = shoulders.y - hips.y, cx = (shoulders.x + hips.x) * .5f;
+            float unit = Mathf.Max(torsoLen, 1f);
+            bool sized = torsoSeen && torsoLen > TemplateTorsoLength * MinSize && torsoLen < TemplateTorsoLength * MaxSize;
+
+            bool[] now = new bool[PartCount];
+            now[(int)Part.Torso] = sized && Mathf.Abs(cx - HeadCenter.x) < Max(Part.Torso, MaxOffCentre);
+            now[(int)Part.Head] = sized && S(PoseJoint.Nose) && P(PoseJoint.Nose).y > shoulders.y
+                && Mathf.Abs(P(PoseJoint.Nose).x - cx) < Max(Part.Head, .8f) * unit;
+            bool Arm(Part p, PoseJoint shoulder, PoseJoint elbow, PoseJoint wrist)
             {
-                if (!S(elbow) || !S(wrist)) return false;
-                float tol = Slack(p, 75);
-                return SegmentDistance(P(elbow), a, b) < tol && SegmentDistance(P(wrist), a, b) < tol
-                    && Mathf.Abs(P(wrist).x - 720f) > 200f; // really spread out, not hanging down near the body
+                if (!sized || !S(elbow) || !S(wrist)) return false;
+                Vector2 s = P(shoulder), e = P(elbow), w = P(wrist);
+                // Roughly level with the shoulder, and reaching out to the side (either side, so a swapped
+                // left/right landmark does not matter), not hanging down by the body.
+                return Mathf.Abs(w.y - s.y) < Max(p, .6f) * unit && Mathf.Abs(e.y - s.y) < Max(p, .55f) * unit
+                    && Mathf.Abs(w.x - cx) - Mathf.Abs(s.x - cx) > Min(p, .6f) * unit;
             }
-            fit[(int)Part.LeftArm] = Arm(Part.LeftArm, PoseJoint.LeftElbow, PoseJoint.LeftWrist, LeftArmA, LeftArmB);
-            fit[(int)Part.RightArm] = Arm(Part.RightArm, PoseJoint.RightElbow, PoseJoint.RightWrist, RightArmA, RightArmB);
-            bool Leg(Part p, PoseJoint knee, PoseJoint ankle, Vector2 a, Vector2 b)
+            now[(int)Part.LeftArm] = Arm(Part.LeftArm, PoseJoint.LeftShoulder, PoseJoint.LeftElbow, PoseJoint.LeftWrist);
+            now[(int)Part.RightArm] = Arm(Part.RightArm, PoseJoint.RightShoulder, PoseJoint.RightElbow, PoseJoint.RightWrist);
+            bool Leg(Part p, PoseJoint knee, PoseJoint ankle)
             {
-                if (!S(knee) || !S(ankle)) return false;
-                float tol = Slack(p, 80);
-                return SegmentDistance(P(knee), a, b) < tol && SegmentDistance(P(ankle), a, b) < tol;
+                if (!sized || !S(knee) || !S(ankle)) return false;
+                Vector2 k = P(knee), a = P(ankle);
+                // Standing: knee under the hips, ankle under the knee, feet not far out to the side.
+                return hips.y - k.y > Min(p, .3f) * unit && k.y - a.y > Min(p, .3f) * unit
+                    && Mathf.Abs(a.x - cx) < Max(p, 1.2f) * unit;
             }
-            fit[(int)Part.LeftLeg] = Leg(Part.LeftLeg, PoseJoint.LeftKnee, PoseJoint.LeftAnkle, LeftLegA, LeftLegB);
-            fit[(int)Part.RightLeg] = Leg(Part.RightLeg, PoseJoint.RightKnee, PoseJoint.RightAnkle, RightLegA, RightLegB);
+            now[(int)Part.LeftLeg] = Leg(Part.LeftLeg, PoseJoint.LeftKnee, PoseJoint.LeftAnkle);
+            now[(int)Part.RightLeg] = Leg(Part.RightLeg, PoseJoint.RightKnee, PoseJoint.RightAnkle);
 
             AllFit = true;
-            for (int i = 0; i < PartCount; i++) AllFit &= fit[i];
+            for (int i = 0; i < PartCount; i++) { Settle(i, now[i], dt); AllFit &= fit[i]; }
 
             // One hint at a time, most important first.
-            float torsoLen = torsoSeen
-                ? (P(PoseJoint.LeftShoulder).y + P(PoseJoint.RightShoulder).y - P(PoseJoint.LeftHip).y - P(PoseJoint.RightHip).y) * .5f : 0f;
             if (AllFit) Hint = "";
             else if (!torsoSeen) Hint = "Berdiri di tengah, di dalam garis ya!";
-            else if (torsoLen > TemplateTorsoLength * 1.3f) Hint = "Mundur sedikit!";
-            else if (torsoLen < TemplateTorsoLength * .72f) Hint = "Maju sedikit!";
+            else if (torsoLen > TemplateTorsoLength * MaxSize) Hint = "Mundur sedikit!";
+            else if (torsoLen < TemplateTorsoLength * MinSize) Hint = "Maju sedikit!";
             else if (!S(PoseJoint.LeftAnkle) || !S(PoseJoint.RightAnkle)) Hint = "Mundur sedikit sampai kakimu kelihatan!";
-            else if (!fit[(int)Part.Torso] || !fit[(int)Part.Head]) Hint = "Geser sedikit ke dalam garis ya!";
+            else if (!fit[(int)Part.Torso] || !fit[(int)Part.Head]) Hint = "Geser sedikit ke tengah ya!";
             else if (!fit[(int)Part.LeftArm] || !fit[(int)Part.RightArm]) Hint = "Rentangkan tangan seperti pesawat!";
-            else Hint = "Berdiri tegak di dalam garis kaki ya!";
+            else Hint = "Berdiri tegak ya!";
 
             Recolor(dt);
             return AllFit;
         }
 
-        // No pose found: every part goes back to white and the child is asked to show the whole body.
+        // Torso length allowed, as a share of the silhouette's, and how far (template pixels) the body centre may be
+        // from the silhouette's middle.
+        public const float MinSize = .6f, MaxSize = 1.5f, MaxOffCentre = 220f;
+
+        // A part turns green at once, but only turns white after FitGrace seconds out of shape.
+        void Settle(int i, bool now, float dt)
+        {
+            if (now) { fit[i] = true; lost[i] = 0; }
+            else if (fit[i] && (lost[i] += dt) < FitGrace) { }
+            else { fit[i] = false; lost[i] = 0; }
+        }
+
+        // No pose found: after the grace time every part goes back to white and the child is asked to show the whole
+        // body (one dropped model frame does not break the fit).
         public bool NoPose(float dt)
         {
-            for (int i = 0; i < PartCount; i++) fit[i] = false;
-            AllFit = false; Holding = false;
+            AllFit = true;
+            for (int i = 0; i < PartCount; i++) { Settle(i, false, dt); AllFit &= fit[i]; }
+            if (!AllFit) { Holding = false; Hint = "Berdiri di tengah sampai seluruh badanmu kelihatan!"; }
             Recolor(dt);
-            Hint = "Berdiri di tengah sampai seluruh badanmu kelihatan!";
-            return false;
+            return AllFit;
         }
 
         public static float SegmentDistance(Vector2 p, Vector2 a, Vector2 b)

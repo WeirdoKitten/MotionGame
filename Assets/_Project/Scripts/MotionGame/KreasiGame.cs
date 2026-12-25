@@ -72,7 +72,7 @@ namespace FamilyAdventure.Presentation
         {
             if (Calibration < lastCalibration) Body.Reset();
             lastCalibration = Calibration;
-            if (Sensor.PoseActive) Body.Add(Sensor.Pose, Aspect);
+            if (Holding && Sensor.PoseActive) Body.Add(Sensor.Pose, Aspect);
         }
 
         // The timer bar follows the senam, so it stops while the senam waits.

@@ -980,6 +980,7 @@ namespace FamilyAdventure.Presentation
         // K1: the game's still phase. Begin when the child is (again) standing still, add every pose sample while
         // they stay still, End when the 5 s are complete. Bones without enough samples keep the prior noise.
         public override void BeginStillCalibration() { calibrator.Begin(); lastStillTime = -1f; }
+        public override void PauseStillCalibration() { for (int b = 0; b < BoneCount; b++) calibrator.Miss(b); }
 
         public override void AddStillSample(PoseResult pose, float timestamp)
         {

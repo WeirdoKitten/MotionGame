@@ -277,6 +277,11 @@ namespace FamilyAdventure.Presentation
         // Games that count only hands and feet ignore motion in the body zone.
         protected virtual bool HandsAndFeetOnly => true;
         public float Calibration { get; private set; }
+        // True on frames where the child fits the guide and keeps still, so the still time (and the noise samples) grow.
+        // Calibration keeps its value through a short slip; only RestartAfter seconds out of pose start it over.
+        public bool Holding { get; private set; }
+        public const float RestartAfter = 3f;
+        float outOfPoseTime;
         // The game never starts on an empty view: the child must first be seen moving inside the guide.
         public bool Present { get; private set; }
         // True while the live pose fits the mapping silhouette (always true without a pose model).
@@ -365,7 +370,7 @@ namespace FamilyAdventure.Presentation
         protected virtual string PlaySegment => "main";
         public string Segment => State switch
         {
-            Phase.Calibrate => Calibration > 0 ? "mapping_diam" : "mapping",
+            Phase.Calibrate => Holding ? "mapping_diam" : "mapping",
             Phase.Ready => "hitung_mundur",
             Phase.Play => PlaySegment,
             _ => "selesai",
@@ -485,7 +490,7 @@ namespace FamilyAdventure.Presentation
         }
         void StartCalibration()
         {
-            State = Phase.Calibrate; Calibration = 0; Present = false; guide.gameObject.SetActive(true); countdown.gameObject.SetActive(false);
+            State = Phase.Calibrate; Calibration = 0; Holding = false; outOfPoseTime = 0; Present = false; guide.gameObject.SetActive(true); countdown.gameObject.SetActive(false);
             poseLostTime = 0; poseLostWarned = false;
             Avatar?.ResetTracking(); Avatar?.SetExpression(AvatarExpression.Normal, 0);
             Shape?.Reset(); PoseFits = false; ShowGameLayer(false);
@@ -506,7 +511,7 @@ namespace FamilyAdventure.Presentation
             if (Sensor.PoseActive) Avatar.ApplyPose(Sensor.Pose, Sensor.PoseSeenAt, dt);
             else Avatar.ApplySynthetic(.5f, 0f, false, dt);
         }
-        // Every frame while the child stands in the guide (Calibration restarts at 0 when they move), and once
+        // Every frame while the child stands in the guide (measure only when Holding; Calibration drops to 0 on a restart), and once
         // when the still time is complete: games that need a standing baseline record it here.
         protected virtual void Calibrating() { }
         protected virtual void Calibrated() { }
@@ -545,8 +550,8 @@ namespace FamilyAdventure.Presentation
             if (cueTime > 0 && (cueTime -= dt) <= 0) cue.text = State == Phase.Play ? Instruction : cue.text;
             if (State == Phase.Calibrate)
             {
-                // First the child steps into the guide (motion there); then any movement resets the timer and
-                // five still seconds start the game. Until both happen the game does not start.
+                // First the child steps into the guide (motion there); then holding still fills the bar (a slip pauses it,
+                // a long break restarts it); five still seconds start the game.
                 // With a pose model the child must fit the T-pose silhouette; no pose found (sitting, too close, out
                 // of view) counts as not fitting. Only camera-motion mode (no model) keeps the old rule: be seen in
                 // the guide, then keep still.
@@ -559,22 +564,32 @@ namespace FamilyAdventure.Presentation
                     if (Sensor.Total(inside) > PresenceMotion || Sensor.PoseActive) { Present = true; cue.text = "Bagus! Diam 5 detik untuk mulai!"; }
                     Calibration = 0;
                 }
-                else if (!PoseFits || Sensor.Total() > StillLimit) Calibration = 0;
+                else if (!PoseFits || Sensor.Total() > StillLimit)
+                {
+                    // Progress, not a restart: a short slip pauses the bar (the bone filter keeps its samples but
+                    // no difference spans the slip). Only a long break (stepped away) starts over.
+                    Holding = false;
+                    if (Calibration > 0) Avatar?.PauseStillCalibration();
+                    if ((outOfPoseTime += dt) >= RestartAfter) Calibration = 0;
+                }
                 else
                 {
-                    // Each new still stretch restarts the noise measurement of the 3D bone filter.
+                    // A fresh start (first time or after a long break) restarts the noise measurement of the 3D bone filter.
                     if (Calibration == 0) Avatar?.BeginStillCalibration();
+                    Holding = true; outOfPoseTime = 0;
                     Calibration += dt;
                     if (Sensor.PoseActive) Avatar?.AddStillSample(Sensor.Pose, Sensor.PoseSeenAt);
                 }
-                Shape.Holding = Calibration > 0;
+                if (!Present) Holding = false;
+                Shape.Holding = Holding;
                 guideFill.rectTransform.anchorMax = new Vector2(Mathf.Clamp01(Calibration / CalibrationTime), 1);
                 // The still bar only appears once the child is in place and the count is running.
                 bool counting = Calibration > 0;
                 if (guideBar.gameObject.activeSelf != counting) guideBar.gameObject.SetActive(counting);
                 if (Present && poseCheck)
                     cue.text = !PoseFits ? Shape.Hint
-                        : Calibration > 0 ? $"Bagus! Tahan ya... {Mathf.CeilToInt(CalibrationTime - Calibration)}" : "Bagus! Sekarang diam ya!";
+                        : Holding ? $"Bagus! Tahan ya... {Mathf.CeilToInt(CalibrationTime - Calibration)}"
+                        : Calibration > 0 ? "Diam lagi ya, lanjut dari tadi!" : "Bagus! Sekarang diam ya!";
                 if (Present) Calibrating();
                 if (Calibration >= CalibrationTime)
                 {

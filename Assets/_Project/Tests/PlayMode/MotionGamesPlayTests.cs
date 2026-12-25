@@ -39,11 +39,19 @@ namespace FamilyAdventure.PlayTests
             // An empty, still view never starts the game.
             for (float t = 0; t < 1.5f; t += Time.unscaledDeltaTime) yield return null;
             Assert.That(game.Present, Is.False); Assert.That(game.Calibration, Is.Zero); Assert.That(game.State, Is.EqualTo(MotionGame.Phase.Calibrate));
-            // The child steps in, then moving during calibration keeps restarting the five still seconds.
+            // The child steps in, then moving before ever holding still never fills the bar.
             game.Sensor.Inject(MotionGame.BodyZone.center, 1, .08f); yield return null;
             Assert.That(game.Present, Is.True);
             for (float t = 0; t < 2; t += Time.unscaledDeltaTime) { game.Sensor.Inject(new Vector2(.3f, .6f)); yield return null; }
             Assert.That(game.State, Is.EqualTo(MotionGame.Phase.Calibrate)); Assert.That(game.Calibration, Is.LessThan(.5f));
+            // Progress, not a restart: still for a while, then a short slip pauses the bar without emptying it.
+            for (float t = 0; t < 2; t += Time.unscaledDeltaTime) yield return null;
+            float kept = game.Calibration; Assert.That(kept, Is.GreaterThan(1.5f)); Assert.That(game.Holding, Is.True);
+            for (float t = 0; t < 1; t += Time.unscaledDeltaTime) { game.Sensor.Inject(new Vector2(.3f, .6f)); yield return null; }
+            Assert.That(game.Holding, Is.False); Assert.That(game.Calibration, Is.EqualTo(kept).Within(.05f), "A short slip keeps the progress");
+            // A long break (stepped away, moving on and on) starts the five seconds over.
+            for (float t = 0; t < MotionGame.RestartAfter + .3f; t += Time.unscaledDeltaTime) { game.Sensor.Inject(new Vector2(.3f, .6f)); yield return null; }
+            Assert.That(game.Calibration, Is.Zero, "A long break restarts");
             for (float t = 0; t < 12 && game.State != MotionGame.Phase.Play; t += Time.unscaledDeltaTime) yield return null;
             Assert.That(game.State, Is.EqualTo(MotionGame.Phase.Play));
         }
@@ -417,7 +425,9 @@ namespace FamilyAdventure.PlayTests
                 Assert.That(star.HudVisible, Is.False, "No timer or score while mapping");
                 Assert.That(star.PlayAreaVisible, Is.False, "No game pieces while mapping");
 
-                // Arms hanging down: the silhouette does not fit, so the still timer never runs and the hint says why.
+                // Arms hanging down from the start (no earlier fit, so no grace time): the silhouette does not fit,
+                // so the still timer never runs and the hint says why.
+                star.Shape.Reset();
                 for (float t = 0; t < 1.5f; t += Time.unscaledDeltaTime)
                 {
                     RefreshPose();
@@ -448,6 +458,21 @@ namespace FamilyAdventure.PlayTests
                 Assert.That(star.Calibration, Is.Zero, "No progress without a pose");
                 Assert.That(star.StillBarVisible, Is.False);
                 Assert.That(star.Shape.Hint, Does.Contain("seluruh badanmu"));
+                // A taller child standing off the middle, arms a little low: the shape is judged by their own body,
+                // so it still fits.
+                for (float t = 0; t < .5f; t += Time.unscaledDeltaTime)
+                {
+                    RefreshPose();
+                    for (int k = 0; k < PoseResult.JointCount; k++)
+                    {
+                        var tp = CalibrationGuide.TemplateJoint((PoseJoint)k);
+                        tp = new Vector2(720, 392) + (tp - new Vector2(720, 392)) * 1.25f + new Vector2(140, -20);
+                        if ((PoseJoint)k == PoseJoint.LeftWrist || (PoseJoint)k == PoseJoint.RightWrist) tp.y -= 60;
+                        var uv = star.ScreenToCamera(star.Shape.TemplateToScreen01(tp)); SetJoint((PoseJoint)k, uv.x, uv.y);
+                    }
+                    yield return null;
+                }
+                Assert.That(star.PoseFits, Is.True, "Bigger, off-centre child with slightly low arms still fits");
 
                 for (float t = 0; t < 12f && star.State != MotionGame.Phase.Play; t += Time.unscaledDeltaTime)
                 {

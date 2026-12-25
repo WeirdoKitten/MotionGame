@@ -73,7 +73,7 @@ namespace FamilyAdventure.Presentation
             var p = Sensor.Pose; bool pose = Sensor.PoseActive && p.found;
             bool fresh = injected != null || (Sensor.Pixels != null && Sensor.Frames != lastFrame);
             if (fresh) { lastFrame = Sensor.Frames; ShowDots(Read(0)); }
-            if (Calibration <= 0) return;
+            if (!Holding) return;
             if (fresh && Sensor.Pixels != null)
             {
                 foreach (var hand in Hands(p, pose)) gloveHue.Add(Sensor.Pixels, Sensor.FrameWidth, Sensor.FrameHeight, hand, .035f, GloveHue);
@@ -370,7 +370,7 @@ namespace FamilyAdventure.Presentation
             if (Game.Calibration < lastCalibration) { handSum = floorSum = xSum = 0; measured = 0; }
             lastCalibration = Game.Calibration;
             var p = Sensor.Pose;
-            if (Game.Calibration <= 0 || !Sensor.PoseActive || !p.found) return;
+            if (!Game.Holding || !Sensor.PoseActive || !p.found) return;
             int lw = PoseResult.Of(BodyJoint.LeftWrist), rw = PoseResult.Of(BodyJoint.RightWrist), la = PoseResult.Of(BodyJoint.LeftAnkle), ra = PoseResult.Of(BodyJoint.RightAnkle);
             if (!p.jointSeen[lw] || !p.jointSeen[rw] || !p.jointSeen[la] || !p.jointSeen[ra]) return;
             handSum += (p.joints[lw].y + p.joints[rw].y) * .5f; floorSum += (p.joints[la].y + p.joints[ra].y) * .5f; xSum += p.hips.x; measured++;

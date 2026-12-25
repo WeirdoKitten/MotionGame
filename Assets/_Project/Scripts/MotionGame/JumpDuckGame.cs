@@ -146,7 +146,7 @@ namespace FamilyAdventure.Presentation
         {
             if (Game.Calibration < lastCalibration) Body.ResetCalibration();
             lastCalibration = Game.Calibration;
-            if (NewPose() && Legs(out float hip, out _, out float ankle)) Body.AddCalibration(hip, Standing(hip, ankle));
+            if (Game.Holding && NewPose() && Legs(out float hip, out _, out float ankle)) Body.AddCalibration(hip, Standing(hip, ankle));
         }
         // Ankles out of view: assume the usual hip-to-ankle length of a child standing in the guide.
         public const float TypicalLeg = .32f;

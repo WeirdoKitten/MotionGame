@@ -22,6 +22,8 @@ namespace FamilyAdventure.Presentation
         // Still phase of the game's calibration (used by the 3D bone filter to measure pose noise).
         public virtual void BeginStillCalibration() { }
         public virtual void AddStillSample(PoseResult pose, float timestamp) { }
+        // A frame where the child was not holding still: keeps the samples so far, but no difference spans the gap.
+        public virtual void PauseStillCalibration() { }
         public virtual void EndStillCalibration() { }
     }
 }
