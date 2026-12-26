@@ -171,14 +171,14 @@ namespace FamilyAdventure.Presentation
             if (b != block)
             {
                 block = b;
-                var move = b >= 0 ? KreasiMoves.Find(blocks[b].move) : null;
+                var move = b >= 0 ? blocks[b].Move : null;
                 if (move != null) { Cue(move.cue, 1.6f); cueWait = 1.6f; }
                 moveText.text = move != null ? move.name : SongTime < KreasiTimeline.Lead ? "Siap-siap!" : "Selesai!";
                 int next = b >= 0 ? b + 1 : SongTime < KreasiTimeline.Lead ? 0 : blocks.Count;
-                var coming = next < blocks.Count ? KreasiMoves.Find(blocks[next].move) : null;
+                var coming = next < blocks.Count ? blocks[next].Move : null;
                 nextText.text = coming != null ? "Berikutnya: " + coming.name : b >= 0 ? "Gerakan terakhir!" : "";
             }
-            beatText.text = Waiting >= 0 ? "Kakak tunggu ya!" : b >= 0 ? $"{Mathf.Min(blocks[b].beats, (int)((SongTime - Timeline.BlockStarts[b]) / Timeline.Beat) + 1)} / {blocks[b].beats}" : "";
+            beatText.text = Waiting >= 0 ? "Kakak tunggu ya!" : Timeline.Paused(SongTime, b) ? $"Jeda, tarik napas  {Mathf.CeilToInt(Timeline.BlockStarts[b + 1] - SongTime)}" : b >= 0 ? $"{Mathf.Min(blocks[b].beats, (int)((SongTime - Timeline.BlockStarts[b]) / Timeline.Beat) + 1)} / {blocks[b].beats}" : "";
         }
     }
 }

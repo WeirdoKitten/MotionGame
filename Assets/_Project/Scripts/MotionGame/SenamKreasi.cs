@@ -190,7 +190,24 @@ namespace FamilyAdventure.Presentation
     {
         public static readonly IReadOnlyList<KreasiMove> All = Build();
         static readonly Dictionary<string, KreasiMove> byId = new Dictionary<string, KreasiMove>();
-        public static KreasiMove Find(string id) { if (byId.Count == 0) foreach (var m in All) byId[m.id] = m; return id != null && byId.TryGetValue(id, out var move) ? move : null; }
+        static readonly Dictionary<string, KreasiMove> mirrored = new Dictionary<string, KreasiMove>();
+        public static KreasiMove Find(string id)
+        {
+            if (byId.Count == 0) foreach (var m in All) byId[m.id] = m;
+            return id != null && byId.TryGetValue(id, out var move) ? move : null;
+        }
+        // The move with left and right swapped: the move of the other side when there is one (angkat-kanan
+        // becomes angkat-kiri, with its own name and cue), else the same move mirrored (marching starts with
+        // the other leg).
+        public static KreasiMove Find(string id, bool mirror)
+        {
+            var move = Find(id);
+            if (!mirror || move == null) return move;
+            var other = id.Contains("kanan") ? Find(id.Replace("kanan", "kiri")) : id.Contains("kiri") ? Find(id.Replace("kiri", "kanan")) : null;
+            if (other != null) return other;
+            if (!mirrored.TryGetValue(id, out var m)) mirrored[id] = m = move.Mirror(id + "-cermin", move.name, move.cue);
+            return m;
+        }
 
         static KreasiMove.Step Rest(int beats, Vector2[] pose = null) => new KreasiMove.Step { pose = pose ?? KreasiPose.Standing, beats = beats };
         static KreasiMove.Step Pose(int beats, Vector2[] pose, Func<KreasiReading, bool> rule, params BodyJoint[] active) =>
@@ -275,16 +292,41 @@ namespace FamilyAdventure.Presentation
     }
 
     // A senam made on the editor screen. Saved as JSON (KreasiLibrary).
+    // One clip on the editor's timeline. Every setting added after the first version is 0 / false by default,
+    // so senam saved before them play as they did: smooth transition of the usual length, normal speed, not
+    // mirrored, no pause.
     [Serializable] public sealed class KreasiBlock
     {
+        // How the figure moves into the clip's first pose.
+        public const int Smooth = 0, Quick = 1, Cut = 2;
+        public static readonly string[] TransitionNames = { "Halus", "Cepat", "Langsung" };
+        // How fast the move's cycle goes inside the clip (the clip's length stays the same).
+        public const int Slow = -1, Normal = 0, Fast = 1;
+        public static readonly string[] SpeedNames = { "Lambat", "Normal", "Cepat" };
+        public const float SmoothTime = .45f, QuickTime = .2f, MinFade = .1f, MaxFade = 1.2f;
         public string move;
         public int beats;
+        public int transition;
+        // Seconds the transition takes; 0 = the usual length for its kind.
+        public float fade;
+        public int speed;
+        // Left and right swapped (a right move becomes the left one).
+        public bool mirror;
+        // Standing seconds after the move.
+        public float pause;
         public KreasiBlock() { }
         public KreasiBlock(string move, int beats) { this.move = move; this.beats = beats; }
+        public KreasiBlock Copy() => (KreasiBlock)MemberwiseClone();
+        public float FadeSeconds => transition == Cut ? 0 : fade > 0 ? Mathf.Clamp(fade, MinFade, MaxFade) : transition == Quick ? QuickTime : SmoothTime;
+        public float SpeedFactor => speed < 0 ? .5f : speed > 0 ? 2 : 1;
+        public KreasiMove Move => KreasiMoves.Find(move, mirror);
     }
     [Serializable] public sealed class KreasiRoutine
     {
         public const int MinTempo = 60, MaxTempo = 130, MinBeats = 2, MaxBeats = 16;
+        // A pause after a clip: up to half a minute of standing and breathing.
+        public const float MaxPause = 30;
+        public static readonly float[] PauseSteps = { 0, 1, 2, 3, 5, 10, 15, 20, 25, 30 };
         public string id = "";
         public string name = "Senam Baru";
         public int bpm = 90;
@@ -297,8 +339,9 @@ namespace FamilyAdventure.Presentation
     // When each key pose of a senam comes. Built from a routine; the guide figure and the judge read it.
     public sealed class KreasiTimeline
     {
-        // Standing time before the first move, and after the last.
-        public const float Lead = 1.5f, Tail = 1, MaxTransition = .45f;
+        // Standing time before the first move, and after the last. A key pose lasts at least MinStep seconds,
+        // however fast the clip is set, so a child can still reach it.
+        public const float Lead = 1.5f, Tail = 1, MaxTransition = .45f, MinStep = .35f;
         public sealed class Entry
         {
             public int block;
@@ -306,11 +349,26 @@ namespace FamilyAdventure.Presentation
             public KreasiMove.Step step;
             public float start, end;
             public Vector2[] from;
-            public float Transition => Mathf.Min(MaxTransition, (end - start) * .5f);
+            // The clip's transition, on its first key pose; -1 = the usual short move between poses.
+            public float fade = -1;
+            public int curve;
+            // The standing pause after a clip's move.
+            public bool pause;
+            public float Transition => fade >= 0 ? Mathf.Min(fade, (end - start) * .8f) : Mathf.Min(MaxTransition, (end - start) * .5f);
             public float Reached => start + Transition;
+            // How far the figure has moved from the last pose to this one (0..1).
+            public float Blend(float time)
+            {
+                float length = Transition;
+                if (length < 1e-3f) return 1;
+                float k = Mathf.Clamp01((time - start) / length);
+                return curve == KreasiBlock.Quick ? 1 - (1 - k) * (1 - k) : Mathf.SmoothStep(0, 1, k);
+            }
         }
         public readonly List<Entry> Entries = new List<Entry>();
-        public readonly List<float> BlockStarts = new List<float>();
+        // BlockStarts has one more item than the clips: the end of the last one. MoveEnds: where each clip's
+        // move ends and its pause begins.
+        public readonly List<float> BlockStarts = new List<float>(), MoveEnds = new List<float>();
         public readonly float Beat, Duration;
         public int Targets { get; }
         public KreasiTimeline(KreasiRoutine routine)
@@ -320,17 +378,28 @@ namespace FamilyAdventure.Presentation
             for (int b = 0; b < routine.blocks.Count; b++)
             {
                 BlockStarts.Add(t);
-                var move = KreasiMoves.Find(routine.blocks[b].move);
-                int left = Mathf.Clamp(routine.blocks[b].beats, KreasiRoutine.MinBeats, KreasiRoutine.MaxBeats);
-                if (move == null) { t += left * Beat; continue; }
-                for (int i = 0; left > 0; i = (i + 1) % move.cycle.Length)
+                var block = routine.blocks[b];
+                var move = block.Move;
+                float end = t + Mathf.Clamp(block.beats, KreasiRoutine.MinBeats, KreasiRoutine.MaxBeats) * Beat;
+                if (move == null) t = end;
+                bool first = true;
+                for (int i = 0; move != null && t < end - 1e-4f; i = (i + 1) % move.cycle.Length)
                 {
                     var step = move.cycle[i];
-                    int beats = move.hold ? left : Mathf.Min(step.beats, left);
-                    Entries.Add(new Entry { block = b, move = move, step = step, start = t, end = t + beats * Beat, from = last });
+                    float length = move.hold ? end - t : Mathf.Min(Mathf.Max(MinStep, step.beats * Beat / block.SpeedFactor), end - t);
+                    // No sliver of a step at the end of the clip: the last step takes it.
+                    if (end - t - length < MinStep) length = end - t;
+                    var e = new Entry { block = b, move = move, step = step, start = t, end = t + length, from = last };
+                    if (first) { e.fade = block.FadeSeconds; e.curve = block.transition; first = false; }
+                    Entries.Add(e);
                     if (step.Target) Targets++;
-                    t += beats * Beat; left -= beats; last = step.pose;
+                    t += length; last = step.pose;
                 }
+                MoveEnds.Add(t);
+                float pause = Mathf.Clamp(block.pause, 0, KreasiRoutine.MaxPause);
+                if (pause <= 0) continue;
+                Entries.Add(new Entry { block = b, pause = true, step = new KreasiMove.Step { pose = KreasiPose.Standing, beats = Mathf.Max(1, Mathf.RoundToInt(pause / Beat)) }, start = t, end = t + pause, from = last });
+                t += pause; last = KreasiPose.Standing;
             }
             BlockStarts.Add(t);
             // Back to standing at the end.
@@ -353,8 +422,15 @@ namespace FamilyAdventure.Presentation
             int i = EntryAt(time);
             if (i < 0) { Array.Copy(time < Lead || Entries.Count == 0 ? KreasiPose.Standing : Entries[Entries.Count - 1].step.pose, into, KreasiPose.Joints); return; }
             var e = Entries[i];
-            float k = Mathf.SmoothStep(0, 1, Mathf.Clamp01((time - e.start) / Mathf.Max(.01f, e.Transition)));
-            KreasiPose.Lerp(e.from, e.step.pose, k, into);
+            KreasiPose.Lerp(e.from, e.step.pose, e.Blend(time), into);
+        }
+        // In the standing pause after clip b's move.
+        public bool Paused(float time, int b) => b >= 0 && b < MoveEnds.Count && time >= MoveEnds[b];
+        // The time to show a clip on the preview: its first key pose, reached.
+        public float ShowTime(int b)
+        {
+            foreach (var e in Entries) if (e.block == b && !e.pause) return Mathf.Min(e.Reached + .05f, e.end - .01f);
+            return b >= 0 && b < BlockStarts.Count ? BlockStarts[b] : 0;
         }
     }
 

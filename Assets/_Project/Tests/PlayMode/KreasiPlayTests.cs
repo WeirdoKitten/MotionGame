@@ -193,6 +193,137 @@ namespace FamilyAdventure.PlayTests
             Assert.That(menu.Studio, Is.Null);
         }
 
+        // The clip settings of the video-editor screen: mirror, pause, speed, transition. A senam saved before
+        // them reads with the defaults and plays as it did.
+        [Test] public void ClipSettingsShapeTheTimeline()
+        {
+            var old = JsonUtility.FromJson<KreasiRoutine>("{\"name\":\"Lama\",\"bpm\":60,\"blocks\":[{\"move\":\"angkat-kanan\",\"beats\":8}]}");
+            var first = old.blocks[0];
+            Assert.That(first.transition, Is.EqualTo(KreasiBlock.Smooth)); Assert.That(first.speed, Is.EqualTo(KreasiBlock.Normal));
+            Assert.That(first.mirror, Is.False); Assert.That(first.pause, Is.Zero); Assert.That(first.FadeSeconds, Is.EqualTo(KreasiBlock.SmoothTime));
+
+            var r = new KreasiRoutine { bpm = 60 };
+            r.blocks.Add(new KreasiBlock("angkat-kanan", 8)); r.blocks.Add(new KreasiBlock("jalan", 8));
+            var plain = new KreasiTimeline(r);
+            Assert.That(plain.Targets, Is.EqualTo(2 + 8));
+            var pose = new Vector2[KreasiPose.Joints];
+
+            // Mirror: the right move becomes the left one; marching starts with the other leg.
+            r.blocks[0].mirror = true; Assert.That(r.blocks[0].Move.id, Is.EqualTo("angkat-kiri"));
+            new KreasiTimeline(r).PoseAt(KreasiTimeline.Lead + 1, pose); Assert.That(pose[(int)BodyJoint.LeftWrist].y, Is.GreaterThan(1.9f));
+            r.blocks[1].mirror = true;
+            Assert.That(r.blocks[1].Move.cycle[0].pose[(int)BodyJoint.RightKnee].y, Is.EqualTo(KreasiMoves.Find("jalan").cycle[0].pose[(int)BodyJoint.LeftKnee].y));
+            r.blocks[0].mirror = r.blocks[1].mirror = false;
+
+            // A pause: standing seconds after the move, part of the clip; up to half a minute.
+            r.blocks[0].pause = 2; var t = new KreasiTimeline(r);
+            Assert.That(t.Duration, Is.EqualTo(plain.Duration + 2).Within(1e-3f));
+            Assert.That(t.MoveEnds[0], Is.EqualTo(KreasiTimeline.Lead + 8).Within(1e-3f)); Assert.That(t.BlockStarts[1], Is.EqualTo(KreasiTimeline.Lead + 10).Within(1e-3f));
+            Assert.That(t.Paused(KreasiTimeline.Lead + 9, 0), Is.True); Assert.That(t.Paused(KreasiTimeline.Lead + 7, 0), Is.False);
+            Assert.That(t.BlockAt(KreasiTimeline.Lead + 9), Is.EqualTo(0));
+            t.PoseAt(KreasiTimeline.Lead + 9.8f, pose); Assert.That(pose[(int)BodyJoint.RightWrist].y, Is.LessThan(.1f), "standing in the pause");
+            r.blocks[0].pause = 99; Assert.That(new KreasiTimeline(r).Duration, Is.EqualTo(plain.Duration + KreasiRoutine.MaxPause).Within(1e-3f));
+            r.blocks[0].pause = 0;
+
+            // Speed: the move's cycle goes twice as fast or half as fast; the clip lasts as long.
+            r.blocks[1].speed = KreasiBlock.Fast; t = new KreasiTimeline(r);
+            Assert.That(t.Targets, Is.EqualTo(2 + 16)); Assert.That(t.Duration, Is.EqualTo(plain.Duration).Within(1e-3f));
+            r.blocks[1].speed = KreasiBlock.Slow; Assert.That(new KreasiTimeline(r).Targets, Is.EqualTo(2 + 4));
+            // At the fastest tempo a key pose still lasts long enough to reach.
+            r.bpm = KreasiRoutine.MaxTempo; r.blocks[1].speed = KreasiBlock.Fast;
+            foreach (var e in new KreasiTimeline(r).Entries.Where(e => e.block == 1)) Assert.That(e.end - e.start, Is.GreaterThanOrEqualTo(KreasiTimeline.MinStep - 1e-4f));
+            r.bpm = 60; r.blocks[1].speed = KreasiBlock.Normal;
+
+            // Transitions: a cut is in the pose at once, a quick one gets there before a smooth one.
+            r.blocks[0].transition = KreasiBlock.Cut; new KreasiTimeline(r).PoseAt(KreasiTimeline.Lead + .01f, pose);
+            Assert.That(pose[(int)BodyJoint.RightWrist].y, Is.GreaterThan(1.9f));
+            r.blocks[0].transition = KreasiBlock.Quick; new KreasiTimeline(r).PoseAt(KreasiTimeline.Lead + .1f, pose); float quick = pose[(int)BodyJoint.RightWrist].y;
+            r.blocks[0].transition = KreasiBlock.Smooth; new KreasiTimeline(r).PoseAt(KreasiTimeline.Lead + .1f, pose); float smooth = pose[(int)BodyJoint.RightWrist].y;
+            Assert.That(quick, Is.GreaterThan(smooth + .3f));
+            r.blocks[0].fade = 1; Assert.That(new KreasiTimeline(r).Entries[0].Transition, Is.EqualTo(1).Within(1e-4f));
+        }
+
+        static RectTransform Part(KreasiStudio studio, string parent, string name) =>
+            studio.GetComponentsInChildren<RectTransform>().First(r => r.name == name && r.parent != null && r.parent.name == parent);
+        static void Drag(GameObject target, Vector2 from, Vector2 to)
+        {
+            var e = new PointerEventData(EventSystem.current) { position = from, pressPosition = from, button = PointerEventData.InputButton.Left };
+            ExecuteEvents.Execute(target, e, ExecuteEvents.initializePotentialDrag);
+            ExecuteEvents.Execute(target, e, ExecuteEvents.beginDragHandler);
+            e.dragging = true;
+            for (int i = 1; i <= 6; i++) { e.position = Vector2.Lerp(from, to, i / 6f); ExecuteEvents.Execute(target, e, ExecuteEvents.dragHandler); }
+            ExecuteEvents.Execute(target, e, ExecuteEvents.endDragHandler);
+        }
+
+        // The editor works like a video editor: pull a clip's edge to make it longer, drag the chosen clip to
+        // move it, drag a move from the list onto the timeline; the inspector sets each clip.
+        [UnityTest] public IEnumerator ClipsAreDraggedOnTheTimeline()
+        {
+            LogAssert.ignoreFailingMessages = true; MotionSensor.AllowCamera = false;
+            events = new GameObject("Events", typeof(EventSystem));
+            menu = MotionMissionMenu.Open(null); yield return null;
+            menu.OpenKreasi(); var studio = menu.Studio;
+            studio.Edit(new KreasiRoutine { name = "Senam Seret", bpm = 60 });
+            studio.AddMove("angkat-dua"); studio.AddMove("tepuk"); studio.AddMove("lompat");
+            yield return null; Canvas.ForceUpdateCanvases();
+            float scale = Part(studio, "Clips", "Block 1").lossyScale.x, pps = studio.PixelsPerSecond;
+
+            // Edge: three seconds further = three more beats at tempo 60.
+            var edge = Part(studio, "Block 1", "Edge"); Vector2 at = edge.position;
+            Drag(edge.gameObject, at, at + new Vector2(3 * pps * scale, 0));
+            Assert.That(studio.Editing.blocks[0].beats, Is.EqualTo(11)); Assert.That(studio.Dirty, Is.True);
+            yield return null; Canvas.ForceUpdateCanvases();
+
+            // An unchosen clip is not moved by a drag (the timeline scrolls instead).
+            studio.Select(1); yield return null; Canvas.ForceUpdateCanvases();
+            var clip = Part(studio, "Clips", "Block 1"); at = clip.position;
+            Drag(clip.gameObject, at, at + new Vector2(600 * scale, 0));
+            Assert.That(studio.Editing.blocks.Select(b => b.move), Is.EqualTo(new[] { "angkat-dua", "tepuk", "lompat" }));
+
+            // The chosen clip follows the pointer to the end.
+            studio.Select(0); yield return null; Canvas.ForceUpdateCanvases();
+            clip = Part(studio, "Clips", "Block 1"); at = clip.position;
+            var last = Part(studio, "Clips", "Block 3");
+            Drag(clip.gameObject, at, new Vector2(last.position.x + last.rect.width * scale, at.y));
+            Assert.That(studio.Editing.blocks.Select(b => b.move), Is.EqualTo(new[] { "tepuk", "lompat", "angkat-dua" }));
+            Assert.That(studio.Selected, Is.EqualTo(2));
+            yield return null; Canvas.ForceUpdateCanvases();
+
+            // A move dragged from the list lands where it is dropped: just after the second clip starts (clips
+            // are placed from their left edge).
+            var second = Part(studio, "Clips", "Block 2");
+            var jalan = Part(studio, "Grid", "Move jalan");
+            Drag(jalan.gameObject, jalan.position, new Vector2(second.position.x + 4 * scale, second.position.y));
+            Assert.That(studio.Editing.blocks.Select(b => b.move), Is.EqualTo(new[] { "tepuk", "jalan", "lompat", "angkat-dua" }));
+            Assert.That(studio.Selected, Is.EqualTo(1));
+            yield return null;
+
+            // Inspector: each setting is tried on the preview at once.
+            float length = studio.Line.Duration;
+            studio.SetTransition(KreasiBlock.Cut); Assert.That(studio.Editing.blocks[1].transition, Is.EqualTo(KreasiBlock.Cut)); Assert.That(studio.Previewing, Is.True);
+            studio.ChangeFade(1); Assert.That(studio.Editing.blocks[1].fade, Is.Zero, "a cut has no length");
+            studio.SetTransition(KreasiBlock.Smooth); studio.ChangeFade(1); Assert.That(studio.Editing.blocks[1].FadeSeconds, Is.GreaterThan(KreasiBlock.SmoothTime));
+            studio.SetSpeed(KreasiBlock.Fast); Assert.That(studio.Editing.blocks[1].speed, Is.EqualTo(KreasiBlock.Fast));
+            studio.ToggleMirror(); Assert.That(studio.Editing.blocks[1].mirror, Is.True);
+            for (int i = 0; i < 20; i++) studio.ChangePause(1);
+            Assert.That(studio.Editing.blocks[1].pause, Is.EqualTo(KreasiRoutine.MaxPause), "the pause goes up to 30 seconds");
+            while (studio.Editing.blocks[1].pause > 2) studio.ChangePause(-1);
+            Assert.That(studio.Editing.blocks[1].pause, Is.EqualTo(2));
+            Assert.That(studio.Line.Duration, Is.EqualTo(length + 2).Within(1e-3f), "two seconds of pause");
+            studio.Scrub(5); Assert.That(studio.Previewing, Is.False); Assert.That(studio.PreviewTime, Is.EqualTo(5).Within(1e-4f));
+            studio.Zoom(1); Assert.That(studio.PixelsPerSecond, Is.GreaterThan(pps));
+            yield return null; Assert.That(studio.PreviewLabel, Is.Not.Empty);
+            studio.Select(1); studio.TogglePreview(); yield return new WaitForSecondsRealtime(.6f);
+            yield return MotionGamesPlayTests.Shot("kreasi-timeline.png");
+
+            // Saved and read back with every clip setting.
+            Assert.That(studio.Save(), Is.True);
+            var saved = KreasiLibrary.Saved().Single().blocks[1];
+            Assert.That(saved.move, Is.EqualTo("jalan")); Assert.That(saved.speed, Is.EqualTo(KreasiBlock.Fast)); Assert.That(saved.mirror, Is.True);
+            Assert.That(saved.pause, Is.EqualTo(2)); Assert.That(saved.FadeSeconds, Is.GreaterThan(KreasiBlock.SmoothTime));
+            studio.Close(); yield return null;
+        }
+
         [UnityTearDown] public IEnumerator Clean()
         {
             MotionSensor.AllowCamera = true;
