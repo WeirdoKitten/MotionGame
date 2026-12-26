@@ -49,8 +49,12 @@ namespace FamilyAdventure.Presentation
         protected bool ShowMarker => Avatar == null || !Avatar.gameObject.activeSelf;
         // A mechanic that moves the character itself (no pose, or mid-jump) does it here and returns true.
         public virtual bool DriveAvatar(float dt) => false;
-        protected void Hit() { points++; Game.AddPoint(); Avatar?.SetExpression(AvatarExpression.Happy, .9f); }
-        protected void Miss() { misses++; Avatar?.SetExpression(AvatarExpression.Oops, .8f); }
+        // The sound of a reached goal (a caught star by default), and whether a miss is heard: only when
+        // something hits the child (a rock, a vine), not for every star that goes by.
+        protected virtual Sfx HitSound => Sfx.Catch;
+        protected virtual bool MissSound => false;
+        protected void Hit() { points++; Game.AddPoint(); Avatar?.SetExpression(AvatarExpression.Happy, .9f); MotionSfx.Play(HitSound); }
+        protected void Miss() { misses++; Avatar?.SetExpression(AvatarExpression.Oops, .8f); if (MissSound) MotionSfx.Play(Sfx.Oops); }
         protected static void Remove(Component c) { if (c != null) Object.Destroy(c.gameObject); }
     }
 
@@ -139,6 +143,7 @@ namespace FamilyAdventure.Presentation
     // Finishing a line lights it gold and the next shape appears.
     public sealed class LineMechanic : MotionMechanic
     {
+        protected override Sfx HitSound => Sfx.LineDone;
         static Vector2[] Shape(int index)
         {
             var points = new List<Vector2>();
@@ -224,6 +229,8 @@ namespace FamilyAdventure.Presentation
     // body position is the hips (pose) or the centre of the camera motion.
     public sealed class RockMechanic : MotionMechanic
     {
+        protected override Sfx HitSound => Sfx.Dodge;
+        protected override bool MissSound => true;
         public static readonly float[] Lanes = { .22f, .5f, .78f };
         public enum Kind { Random, Zigzag }
         // Zigzag: two rocks a wave, the free lane swapping between left and right, so the child crosses over.

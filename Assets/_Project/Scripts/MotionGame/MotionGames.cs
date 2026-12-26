@@ -627,7 +627,10 @@ namespace FamilyAdventure.Presentation
             }
             if (State == Phase.Ready)
             {
+                // A tick on 3, 2, 1 and a higher note on "Mulai!".
+                string shown = countdown.text;
                 clock -= dt; countdown.text = clock > 1 ? ((int)clock).ToString() : "Mulai!";
+                if (countdown.text != shown) MotionSfx.Play(clock > 1 ? Sfx.Tick : Sfx.Go);
                 if (clock <= 0) { countdown.gameObject.SetActive(false); State = Phase.Play; clock = RoundTime; Sensor.Clear(); Recorder?.Note("play_start"); }
                 return;
             }
@@ -645,7 +648,7 @@ namespace FamilyAdventure.Presentation
         public void EndNow() { if (State == Phase.Play) clock = 0; }
         void Finish()
         {
-            State = Phase.Done; cue.text = "";
+            State = Phase.Done; cue.text = ""; MotionSfx.Play(Sfx.Win);
             Recorder?.Note("finish score=" + Score);
             Avatar?.SetExpression(AvatarExpression.Happy, 5f);
             foreach (Transform child in area) child.gameObject.SetActive(false);

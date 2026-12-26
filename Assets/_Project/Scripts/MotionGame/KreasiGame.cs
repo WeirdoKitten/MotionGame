@@ -127,7 +127,7 @@ namespace FamilyAdventure.Presentation
                 var e = entries[i];
                 if (read) { streak[i] = e.step.Check(reading) ? streak[i] + 1 : 0; if (streak[i] < Hold) continue; }
                 else if (!Motion(e.step)) continue;
-                hit[i] = true; Hits++; Score = Hits;
+                hit[i] = true; Hits++; Score = Hits; MotionSfx.Play(Sfx.Pose);
                 Burst(Mark(e.step, 0), MarkColor);
                 if (cueWait <= 0 || i == Waiting) Cue("Hebat!", .6f);
             }

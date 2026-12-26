@@ -95,6 +95,8 @@ namespace FamilyAdventure.Presentation
     // motion above or around the head stands in, and keys or clicks simulate the moves (testing mode).
     public sealed class JumpDuckMechanic : MotionMechanic
     {
+        protected override Sfx HitSound => Sfx.Jump;
+        protected override bool MissSound => true;
         public enum Kind { Mixed, JumpOnly, DuckOnly }
         public Kind Pattern = Kind.Mixed;
         // A recorded block sends the obstacles itself (Launch) at the times of the recording, toward where the

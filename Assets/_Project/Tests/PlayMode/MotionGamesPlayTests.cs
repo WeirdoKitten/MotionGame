@@ -81,7 +81,7 @@ namespace FamilyAdventure.PlayTests
                 if (star.Star != null) star.Sensor.Inject(star.StarPoint);
                 yield return null;
             }
-            Assert.That(star.Score, Is.EqualTo(1));
+            Assert.That(star.Score, Is.EqualTo(1)); Assert.That(MotionSfx.Last, Is.EqualTo(Sfx.Catch), "a caught star is heard");
             yield return new WaitForSecondsRealtime(1.2f); yield return Shot("motion-star.png");
             star.EndNow(); yield return null;
             Assert.That(star.State, Is.EqualTo(MotionGame.Phase.Done));
@@ -100,7 +100,7 @@ namespace FamilyAdventure.PlayTests
                 if (!shotLine && t > 2) { shotLine = true; yield return Shot("motion-line.png"); }
                 yield return null;
             }
-            Assert.That(line.Lines, Is.EqualTo(1)); Assert.That(line.Score, Is.EqualTo(1));
+            Assert.That(line.Lines, Is.EqualTo(1)); Assert.That(line.Score, Is.EqualTo(1)); Assert.That(MotionSfx.Last, Is.EqualTo(Sfx.LineDone));
             line.Quit(); yield return null;
 
             // 3. Avoid the Rock: standing in the rock's lane is a hit, stepping aside is a dodge.
@@ -113,14 +113,14 @@ namespace FamilyAdventure.PlayTests
                 if (!shotRock && rock.Score == 1 && rock.NextArrival > 0 && rock.NextArrival < 1.2f) { shotRock = true; yield return Shot("motion-rock.png"); }
                 yield return null;
             }
-            Assert.That(rock.Score, Is.GreaterThanOrEqualTo(2)); Assert.That(rock.Hits, Is.Zero);
+            Assert.That(rock.Score, Is.GreaterThanOrEqualTo(2)); Assert.That(rock.Hits, Is.Zero); Assert.That(MotionSfx.Last, Is.EqualTo(Sfx.Dodge));
             // Standing still in the middle while a rock comes down the middle lane is a hit, not a game over.
             for (float t = 0; t < 12 && rock.Hits == 0; t += Time.unscaledDeltaTime)
             {
                 if (rock.RockLane >= 0) rock.Sensor.Inject(new Vector2(AvoidRockGame.Lanes[rock.RockLane], .5f), 1, .1f);
                 yield return null;
             }
-            Assert.That(rock.Hits, Is.GreaterThan(0)); Assert.That(rock.State, Is.EqualTo(MotionGame.Phase.Play));
+            Assert.That(rock.Hits, Is.GreaterThan(0)); Assert.That(rock.State, Is.EqualTo(MotionGame.Phase.Play)); Assert.That(MotionSfx.Last, Is.EqualTo(Sfx.Oops), "a soft bump when a rock hits");
             rock.Quit(); yield return null;
             Assert.That(menu.Current, Is.Null);
             menu.Close(); yield return null;
