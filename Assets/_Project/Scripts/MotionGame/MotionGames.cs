@@ -627,6 +627,7 @@ namespace FamilyAdventure.Presentation
             }
             if (State == Phase.Ready)
             {
+                MotionSfx.WantMusic();
                 // A tick on 3, 2, 1 and a higher note on "Mulai!".
                 string shown = countdown.text;
                 clock -= dt; countdown.text = clock > 1 ? ((int)clock).ToString() : "Mulai!";
@@ -635,6 +636,7 @@ namespace FamilyAdventure.Presentation
                 return;
             }
             if (State != Phase.Play) return;
+            MotionSfx.WantMusic();
             clock = ClockAfter(clock, dt); timerFill.rectTransform.anchorMax = new Vector2(Mathf.Clamp01(clock / RoundTime), 1);
             Tick(dt);
             scoreText.text = Score.ToString();

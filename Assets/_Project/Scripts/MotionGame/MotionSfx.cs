@@ -13,7 +13,9 @@ namespace FamilyAdventure.Presentation
     {
         public const int Rate = 44100;
         const string MuteKey = "motion.sound.muted";
-        public static float Volume = .7f;
+        // Goal sounds at full volume; the music well under them (and lower still for a moment after each goal sound).
+        public static float Volume = 1f, MusicVolume = .22f;
+        public const float Duck = .45f, DuckTime = .6f;
         public static bool Muted
         {
             get => PlayerPrefs.GetInt(MuteKey, 0) == 1;
@@ -32,6 +34,16 @@ namespace FamilyAdventure.Presentation
             if (Muted || !Application.isPlaying) return;
             Ready();
             source.PlayOneShot(Clip(sound), sound == Sfx.Oops ? Volume * .6f : Volume);
+            MusicPlayer.Ducked = DuckTime;
+        }
+
+        // A game calls this every frame it wants music; the music fades out a moment after the calls stop
+        // (round over, game closed).
+        public static void WantMusic()
+        {
+            if (!Application.isPlaying) return;
+            MusicPlayer.Wanted = Time.unscaledTime;
+            if (!Muted) Ready();
         }
 
         static void Ready()
@@ -40,6 +52,7 @@ namespace FamilyAdventure.Presentation
             {
                 var go = new GameObject("Motion sounds"); Object.DontDestroyOnLoad(go);
                 source = go.AddComponent<AudioSource>(); source.playOnAwake = false; source.spatialBlend = 0;
+                go.AddComponent<MusicPlayer>();
             }
             // The game scene's camera hears; screens opened without it (tests, tools) get their own listener,
             // switched off again while another one is there.

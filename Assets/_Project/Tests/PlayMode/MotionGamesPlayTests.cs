@@ -82,6 +82,7 @@ namespace FamilyAdventure.PlayTests
                 yield return null;
             }
             Assert.That(star.Score, Is.EqualTo(1)); Assert.That(MotionSfx.Last, Is.EqualTo(Sfx.Catch), "a caught star is heard");
+            Assert.That(Time.unscaledTime - MusicPlayer.Wanted, Is.LessThan(.5f), "music while playing");
             yield return new WaitForSecondsRealtime(1.2f); yield return Shot("motion-star.png");
             star.EndNow(); yield return null;
             Assert.That(star.State, Is.EqualTo(MotionGame.Phase.Done));
