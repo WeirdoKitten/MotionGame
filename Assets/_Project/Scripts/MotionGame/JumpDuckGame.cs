@@ -121,6 +121,11 @@ namespace FamilyAdventure.Presentation
         sealed class Obstacle { public Image image; public RectTransform vine; public bool high, warned; public float age; }
         readonly List<Obstacle> obstacles = new List<Obstacle>();
         Image floorPad, skyPad, marker;
+        // In a recorded block the warning pads and the star on the body show only while a log or a hanging rock
+        // is coming (and a moment after), not from the start of the block to its end.
+        float hintShow = 1, hintLinger;
+        public const float HintLinger = .8f;
+        public float HintAlpha => hintShow;
         float wait, elapsed, jumpTime, duckTime, lastPose, headMotion, motionRest, lastCalibration;
         int run;
         bool lastHigh, poseCalibrated;
@@ -130,7 +135,7 @@ namespace FamilyAdventure.Presentation
         public override void Begin()
         {
             base.Begin(); obstacles.Clear();
-            run = 0; wait = .8f; elapsed = 0; jumpTime = duckTime = 0; headMotion = motionRest = 0;
+            run = 0; wait = .8f; elapsed = 0; jumpTime = duckTime = 0; headMotion = motionRest = 0; hintShow = Scheduled ? 0 : 1; hintLinger = 0;
             // Warning pads: the floor flashes red for a log, the sky over the head flashes yellow for a rock.
             floorPad = Pad("Floor pad", .3f, .02f, .7f, .27f);
             skyPad = Pad("Sky pad", .3f, .63f, .7f, .88f);
@@ -165,7 +170,7 @@ namespace FamilyAdventure.Presentation
             ReadInput(dt);
             Sense();
             jumpTime = Mathf.Max(0, jumpTime - dt); duckTime = Mathf.Max(0, duckTime - dt);
-            Indicators();
+            Indicators(dt);
             if (!Scheduled && MoreToSend && (wait -= dt) <= 0) Spawn();
             for (int i = obstacles.Count - 1; i >= 0; i--) if (Move(obstacles[i], dt)) { RemoveObstacle(obstacles[i]); obstacles.RemoveAt(i); }
         }
@@ -251,12 +256,17 @@ namespace FamilyAdventure.Presentation
             Body.Step(Body.Baseline + rise * Body.Length, knee, Body.Floor + lift * Body.Length, now);
         }
 
-        void Indicators()
+        void Indicators(float dt)
         {
-            float blink = .5f + .5f * Mathf.Sin(Time.unscaledTime * 10);
+            if (Scheduled)
+            {
+                hintLinger = obstacles.Count > 0 ? HintLinger : Mathf.Max(0, hintLinger - dt);
+                hintShow = Mathf.MoveTowards(hintShow, hintLinger > 0 ? 1 : 0, dt * 4);
+            }
+            float blink = .5f + .5f * Mathf.Sin(Time.unscaledTime * 10), h = hintShow;
             bool low = obstacles.Exists(o => !o.high && o.age > Travel * .4f), high = obstacles.Exists(o => o.high && o.age > Travel * .4f);
-            floorPad.color = low ? new Color(1, .25f, .2f, .18f + .17f * blink) : new Color(.4f, 1, .5f, .08f);
-            skyPad.color = high ? new Color(1, .85f, .2f, .18f + .17f * blink) : new Color(.6f, .8f, 1, .05f);
+            floorPad.color = low ? new Color(1, .25f, .2f, (.18f + .17f * blink) * h) : new Color(.4f, 1, .5f, .08f * h);
+            skyPad.color = high ? new Color(1, .85f, .2f, (.18f + .17f * blink) * h) : new Color(.6f, .8f, 1, .05f * h);
             // The star on the body follows the hip: up when jumping, down when ducking.
             float x = X;
             if (Aim != null)
@@ -264,10 +274,11 @@ namespace FamilyAdventure.Presentation
                 floorPad.rectTransform.anchorMin = new Vector2(x - .2f, .02f); floorPad.rectTransform.anchorMax = new Vector2(x + .2f, .27f);
                 skyPad.rectTransform.anchorMin = new Vector2(x - .2f, .63f); skyPad.rectTransform.anchorMax = new Vector2(x + .2f, .88f);
             }
-            if (marker.gameObject.activeSelf != ShowMarker) marker.gameObject.SetActive(ShowMarker);
-            if (!ShowMarker) return;
+            bool showMarker = ShowMarker && h > .01f;
+            if (marker.gameObject.activeSelf != showMarker) marker.gameObject.SetActive(showMarker);
+            if (!showMarker) return;
             MotionGame.Place(marker.rectTransform, new Vector2(x, .45f + Mathf.Clamp(Body.Rise, -.5f, .5f) * .4f), .07f);
-            marker.color = Body.Up ? new Color(1, .9f, .35f) : Body.Down ? new Color(.5f, 1, .6f) : new Color(.85f, 1, .9f, .9f);
+            marker.color = Body.Up ? new Color(1, .9f, .35f, h) : Body.Down ? new Color(.5f, 1, .6f, h) : new Color(.85f, 1, .9f, .9f * h);
         }
         // A simulated jump or duck (keys, clicks, camera motion) moves the character; a live pose drives it otherwise.
         public override bool DriveAvatar(float dt)

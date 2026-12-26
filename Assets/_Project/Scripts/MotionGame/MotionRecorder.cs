@@ -391,10 +391,11 @@ namespace FamilyAdventure.Presentation
             rock.Difficulty = jump.Difficulty = Difficulty;
             rocks = Has(RecordedEvent.Rocks); obstacles = Has(RecordedEvent.Jump) || Has(RecordedEvent.Duck);
             if (Recording != null)
-                foreach (var (arrive, e) in Recording.Schedule((int)Difficulty))
+                foreach (var e in Recording.events)
                 {
                     // Each thing reaches the child when the teacher made the move (the recording's time, slowed
-                    // on Mudah, with breathing room between moves), so it is sent its travel time before that.
+                    // on Mudah), so it is sent its travel time before that.
+                    float arrive = e.t / Speed + MotionRecording.Lead;
                     float travel = e.type == RecordedEvent.Rocks ? rock.Travel : e.type == RecordedEvent.Jump || e.type == RecordedEvent.Duck ? jump.Travel : Ripen;
                     plan.Add((Mathf.Max(0, arrive - travel), e));
                 }
