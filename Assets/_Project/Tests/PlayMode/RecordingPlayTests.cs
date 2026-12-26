@@ -88,8 +88,8 @@ namespace FamilyAdventure.PlayTests
                 var feet = new[] { new Vector2(.46f, .1f), new Vector2(.54f, .1f) };
                 if (t >= 2 && t < 2.6f) hands = new[] { new Vector2(.49f, .38f), new Vector2(.51f, .38f) };
                 if (t >= 4 && t < 4.6f) hands = new[] { new Vector2(.5f, .6f) };
-                if (t >= 6.5f && t < 9.5f) { int step = (int)((t - 6.5f) / .75f); if (step % 2 == 0) feet[0].y = .18f; }
-                if (t >= 6.5f && t < 9.5f) { int step = (int)((t - 6.5f) / .75f); if (step % 2 == 1) feet[1].y = .18f; }
+                if (t >= 6.5f && t < 9.5f) { int step = (int)((t - 6.5f) / .75f); if (step % 2 == 0) feet[0].y = .21f; }
+                if (t >= 6.5f && t < 9.5f) { int step = (int)((t - 6.5f) / .75f); if (step % 2 == 1) feet[1].y = .21f; }
                 list.Add(Sample(t, hands, feet));
             }
             var e = RecordingAnalyzer.Analyze(list, Frame);
@@ -99,6 +99,16 @@ namespace FamilyAdventure.PlayTests
             Assert.That(steps.Count, Is.GreaterThanOrEqualTo(2)); Assert.That(steps.Any(x => x.x < 0) && steps.Any(x => x.x > 0), Is.True, "both feet");
             Assert.That(steps.All(x => x.y > .1f), Is.True, "where the foot was lifted");
             Assert.That(new MotionRecording { events = e }.Summary(), Does.Contain("tepuk tangan").And.Contain("angkat kaki"));
+
+            // Only clear moves count: feet lifted just a little (shuffling) make no step stars.
+            var small = new List<MarkerSample>();
+            for (int i = 0; i <= 6 * 15; i++)
+            {
+                float t = i / 15f; var feet = new[] { new Vector2(.46f, .1f), new Vector2(.54f, .1f) };
+                if (t >= 2) { int step = (int)((t - 2) / .75f); feet[step % 2].y = .16f; }
+                small.Add(Sample(t, new[] { new Vector2(.36f, .4f), new Vector2(.64f, .4f) }, feet));
+            }
+            Assert.That(RecordingAnalyzer.Analyze(small, Frame).Count(x => x.type == RecordedEvent.Step), Is.Zero, "small lifts are not steps");
         }
 
         // The pose slips now and then: one wild frame as it loses the body (each camera frame read twice), or
@@ -244,6 +254,28 @@ namespace FamilyAdventure.PlayTests
             Assert.That(RecordingLibrary.Saved().Single().name, Is.EqualTo("Rekaman Uji"));
         }
 
+        // Playing a recording: moves crowded together get breathing room (more on Mudah, more around a dodge),
+        // moves made at the same moment stay together, and where the teacher left time the tempo is kept.
+        [Test] public void ARecordingIsPlayedWithBreathingRoom()
+        {
+            var r = new MotionRecording { duration = 12 };
+            r.events.Add(new RecordedEvent(RecordedEvent.Rocks, 1.4f, lane: 0));
+            r.events.Add(new RecordedEvent(RecordedEvent.HandStar, 1f, .8f, 1));
+            r.events.Add(new RecordedEvent(RecordedEvent.HandStar, 1.1f, -.8f, 1));
+            r.events.Add(new RecordedEvent(RecordedEvent.Jump, 1.8f));
+            r.events.Add(new RecordedEvent(RecordedEvent.HandStar, 10f, .8f, 1));
+            var hard = r.Schedule(2).Select(p => p.arrive).ToArray();
+            float lead = MotionRecording.Lead, gap = MotionRecording.Gap(2), rest = MotionRecording.MoveRest;
+            Assert.That(hard[0], Is.EqualTo(1f + lead).Within(.001f), "First move as recorded");
+            Assert.That(hard[1] - hard[0], Is.EqualTo(.1f).Within(.001f), "Both hands at once stay together");
+            Assert.That(hard[2] - hard[1], Is.EqualTo(gap + rest).Within(.001f), "Room before a dodge");
+            Assert.That(hard[3] - hard[2], Is.EqualTo(gap + rest).Within(.001f), "Room between dodges");
+            Assert.That(hard[4], Is.EqualTo(10f + lead).Within(.001f), "The teacher's own pause is kept");
+            var easy = r.Schedule(0).Select(p => p.arrive).ToArray();
+            Assert.That(easy[2] - easy[1], Is.GreaterThanOrEqualTo(hard[2] - hard[1]), "More room on Mudah");
+            Assert.That(r.PlayLength(0), Is.GreaterThan(r.PlayLength(2)));
+        }
+
         // A recorded block in a level: a star, a wave of rocks (the left lane free), a log and a hanging rock,
         // played at Sulit (as recorded); the child catches, steps aside, jumps and ducks.
         [UnityTest] public IEnumerator ARecordedBlockIsPlayedInALevel()
@@ -262,7 +294,7 @@ namespace FamilyAdventure.PlayTests
             var game = host.AddComponent<LevelGame>(); game.Level = level;
             game.Begin("bg-jump", "Rekaman", null);
             yield return Calibrate(game);
-            bool shot = false; int acted = -1;
+            bool shot = false; int acted = -1; float hintMax = 0;
             for (float t = 0; t < 60 && game.State == MotionGame.Phase.Play; t += Time.unscaledDeltaTime)
             {
                 if (!game.Introducing && game.Current is RecordedMechanic m)
@@ -276,7 +308,8 @@ namespace FamilyAdventure.PlayTests
                         acted = jump.Sent * 10 + jump.Points;
                         if (jump.NextObstacle == 0) jump.SimulateJump(); else jump.SimulateDuck();
                     }
-                    if (!shot && m.StarCount > 0) { shot = true; yield return MotionGamesPlayTests.Shot("rekam-play.png"); }
+                    if (!shot && m.StarCount > 0) { Assert.That(m.Rocks.HintAlpha, Is.LessThan(.01f), "No lane hints before any rock"); shot = true; yield return MotionGamesPlayTests.Shot("rekam-play.png"); }
+                    if (m.Rocks.RockLane >= 0) hintMax = Mathf.Max(hintMax, m.Rocks.HintAlpha);
                 }
                 yield return null;
             }
@@ -285,6 +318,7 @@ namespace FamilyAdventure.PlayTests
             // One star, two rocks passed, one log jumped and one rock ducked.
             Assert.That(game.Results[0].points, Is.EqualTo(5)); Assert.That(game.Results[0].misses, Is.Zero);
             Assert.That(game.Score, Is.EqualTo(5));
+            Assert.That(hintMax, Is.GreaterThan(.9f), "Lane hints shown while rocks come");
         }
 
         // The editor: a recorded block takes the newest recording, can choose another, and is saved with it.

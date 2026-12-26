@@ -262,8 +262,11 @@ namespace FamilyAdventure.Presentation
         public List<MotionRecording> Recordings { get; private set; }
         public RecorderGame Recorder { get; private set; }
         public bool Picking { get; private set; }
-        public const float MinSeconds = 5, MaxSeconds = 300, StepSeconds = 5;
-        public float RecordSeconds { get; private set; } = 20;
+        // Length of one recording: at least a few moves, at most two minutes of play. Exergames for children work best
+        // in short bouts of about 15 s to 2 min with rests between (attention and effort drop in longer bouts), and a
+        // recording is one block of a level, played slower on Mudah.
+        public const float MinSeconds = 15, MaxSeconds = 120, StepSeconds = 5;
+        public float RecordSeconds { get; private set; } = 30;
         public string RecordName { get; set; } = "";
         public void ShowRecordings(bool pick = false)
         {

@@ -240,32 +240,45 @@ namespace FamilyAdventure.Presentation
         readonly List<Rock> rocks = new List<Rock>();
         Image player;
         readonly Image[] laneMarks = new Image[3];
+        // How much of the lane pads (and the player marker) shows. A scheduled block (a recording) shows them only
+        // while rocks are on the way, plus a moment after, so they do not sit on the screen from the start.
+        float hintShow, hintLinger;
+        public const float HintLinger = .8f;
+        public float HintAlpha => hintShow;
         float wait;
         protected override bool Idle => rocks.Count == 0;
         // Seconds a rock takes to reach the child.
         public float Travel => Pick(3.2f, 2.6f, 2.1f);
         public override void Begin()
         {
-            base.Begin(); rocks.Clear(); Body = .5f; wait = .8f;
+            base.Begin(); rocks.Clear(); Body = .5f; wait = .8f; hintShow = Scheduled ? 0f : 1f; hintLinger = 0;
             // Lane pads at the child's end of the path: red where a rock is coming, green where it is safe.
             for (int lane = 0; lane < 3; lane++)
             {
-                var pad = UiKit.Panel("Lane " + lane, Area, new Color(.4f, 1, .5f, .2f)); pad.GetComponent<Image>().raycastTarget = false;
+                var pad = UiKit.Panel("Lane " + lane, Area, new Color(.4f, 1, .5f, .2f * hintShow)); pad.GetComponent<Image>().raycastTarget = false;
                 pad.anchorMin = new Vector2(Lanes[lane] - .13f, .03f); pad.anchorMax = new Vector2(Lanes[lane] + .13f, .25f); pad.offsetMin = pad.offsetMax = Vector2.zero;
                 laneMarks[lane] = pad.GetComponent<Image>();
             }
-            player = Game.Sprite("Player", "star", new Vector2(.5f, .14f), .12f); player.color = new Color(.6f, 1f, .7f);
+            player = Game.Sprite("Player", "star", new Vector2(.5f, .14f), .12f); player.color = new Color(.6f, 1f, .7f, hintShow); player.gameObject.SetActive(hintShow > 0);
         }
         public override void Tick(float dt)
         {
             var centre = Sensor.Centroid();
             if (centre.HasValue) Body = Mathf.Lerp(Body, centre.Value.x, 1 - Mathf.Exp(-dt * 6));
-            if (player.gameObject.activeSelf != ShowMarker) player.gameObject.SetActive(ShowMarker);
+            if (!Scheduled) hintShow = 1f;
+            else
+            {
+                hintLinger = rocks.Count > 0 ? HintLinger : Mathf.Max(0, hintLinger - dt);
+                hintShow = Mathf.MoveTowards(hintShow, hintLinger > 0 ? 1f : 0f, dt * 4f);
+            }
+            bool marker = ShowMarker && hintShow > .01f;
+            if (player.gameObject.activeSelf != marker) player.gameObject.SetActive(marker);
+            if (marker) { var pc = player.color; pc.a = hintShow; player.color = pc; }
             if (ShowMarker) MotionGame.Place(player.rectTransform, new Vector2(Lanes[BodyLane], .14f), .12f);
             for (int lane = 0; lane < 3; lane++)
             {
                 bool danger = rocks.Exists(r => r.lane == lane && r.age > Travel * .25f);
-                laneMarks[lane].color = danger ? new Color(1, .25f, .2f, .28f + .12f * Mathf.Sin(Time.unscaledTime * 10)) : new Color(.4f, 1, .5f, lane == BodyLane ? .3f : .15f);
+                laneMarks[lane].color = danger ? new Color(1, .25f, .2f, (.28f + .12f * Mathf.Sin(Time.unscaledTime * 10)) * hintShow) : new Color(.4f, 1, .5f, (lane == BodyLane ? .3f : .15f) * hintShow);
             }
             if (!Scheduled && MoreToSend && (wait -= dt) <= 0) Send();
             for (int i = rocks.Count - 1; i >= 0; i--)

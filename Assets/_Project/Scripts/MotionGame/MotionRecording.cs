@@ -37,7 +37,41 @@ namespace FamilyAdventure.Presentation
         public const float Lead = 3.5f;
         // Mudah plays the recording slower than it was made, Sulit as it was made.
         public static float Speed(int difficulty) => difficulty <= 0 ? .7f : difficulty >= 2 ? 1f : .85f;
-        public float PlayLength(int difficulty) => duration / Speed(difficulty) + Lead + 1.5f;
+        // Breathing room while playing: a move never reaches the child sooner than Gap seconds after the one before
+        // (Mudah, Sedang, Sulit), and MoveRest more around a dodge (step, jump, duck), so the child can finish one move
+        // and get ready for the next. Moves the teacher made within Together seconds (both hands at once) stay
+        // together. Where the teacher left more time, the recording's own tempo is kept.
+        public static float Gap(int difficulty) => difficulty <= 0 ? 2f : difficulty >= 2 ? 1.1f : 1.5f;
+        public const float MoveRest = .6f, Together = .3f;
+        static bool Dodge(RecordedEvent e) => e.type == RecordedEvent.Rocks || e.type == RecordedEvent.Jump || e.type == RecordedEvent.Duck;
+        // When each move reaches the child (seconds of play, the lead included), in the order they were made.
+        public List<(float arrive, RecordedEvent e)> Schedule(int difficulty)
+        {
+            var sorted = new List<RecordedEvent>(events);
+            sorted.Sort((a, b) => a.t.CompareTo(b.t));
+            var plan = new List<(float, RecordedEvent)>(sorted.Count);
+            float speed = Speed(difficulty), gap = Gap(difficulty), last = float.NegativeInfinity;
+            RecordedEvent before = null;
+            foreach (var e in sorted)
+            {
+                float arrive = e.t / speed + Lead;
+                if (before != null)
+                {
+                    float made = e.t - before.t;
+                    if (made < Together && !Dodge(e) && !Dodge(before)) arrive = last + made / speed;
+                    else arrive = Mathf.Max(arrive, last + gap + (Dodge(e) || Dodge(before) ? MoveRest : 0f));
+                }
+                plan.Add((arrive, e)); last = arrive; before = e;
+            }
+            return plan;
+        }
+        public float PlayLength(int difficulty)
+        {
+            var plan = Schedule(difficulty);
+            float end = duration / Speed(difficulty) + Lead;
+            if (plan.Count > 0) end = Mathf.Max(end, plan[plan.Count - 1].arrive);
+            return end + 1.5f;
+        }
         public int Count(int type) { int n = 0; foreach (var e in events) if (e.type == type) n++; return n; }
         public string Summary()
         {
@@ -273,15 +307,15 @@ namespace FamilyAdventure.Presentation
         // A duck: the nose (pose) this far below standing, or (no pose) both hands this low, for this long.
         public const float DuckDrop = .2f, LowHands = .25f, DuckHold = .25f;
         // A star: a hand or foot held this still (body units over StillTime) where it is "out".
-        public const float StillMove = .12f, StillTime = .25f;
+        public const float StillMove = .12f, StillTime = .4f;
         // Stars come at least StarGap apart, and not where another star was in the last RepeatTime seconds.
-        public const float StarGap = .6f, StarApart = .35f, RepeatTime = 3f;
+        public const float StarGap = 1.2f, StarApart = .4f, RepeatTime = 3f;
         // A foot star: the feet this much farther apart than when standing, not while changing lanes.
         public const float FootOut = .45f, LaneQuiet = .7f;
         // The first moments are the teacher leaving the calibration pose.
         public const float Settle = .8f;
         // A star needs the hand or foot to have travelled at least MoveFar within MoveTime before it held still.
-        public const float MoveFar = .3f, MoveTime = 1.5f;
+        public const float MoveFar = .5f, MoveTime = 1.5f;
         // Feet farther apart than this (body units) are not the two feet (something else has the sock colour).
         public const float FeetApart = 1.2f;
         // A jump is both feet (or the hips) up for at least JumpHold seconds (one shaky frame is not a jump).
@@ -291,7 +325,7 @@ namespace FamilyAdventure.Presentation
         public const float ClapNear = .25f, ClapApart = .5f, ClapTime = 1f;
         // A step (marching): one foot lifted more than FootLift above the other, which stays down; a star at its
         // highest, at least StepGap after the last one.
-        public const float FootLift = .12f, StepGap = .6f;
+        public const float FootLift = .18f, StepGap = .7f;
         // Events closer than this are thinned (rocks, jumps and ducks win over stars).
         public const float MinGap = .45f;
 
@@ -428,7 +462,8 @@ namespace FamilyAdventure.Presentation
                 void Step()
                 {
                     lifted = false;
-                    if (peakT - lastStep < StepGap || peakT - lastStar < StarGap) return;
+                    // Marching is quick and regular: steps are spaced by StepGap (also after another star), not StarGap.
+                    if (peakT - lastStep < StepGap || peakT - lastStar < StepGap) return;
                     lastStep = peakT; lastStar = peakT;
                     events.Add(new RecordedEvent(RecordedEvent.Step, peakT, f.Across(peak.x - f.cx), (peak.y - floor) / f.height));
                 }
