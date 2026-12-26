@@ -14,7 +14,7 @@ namespace FamilyAdventure.Presentation
         public const int Rate = 44100;
         const string MuteKey = "motion.sound.muted";
         // Goal sounds at full volume; the music well under them (and lower still for a moment after each goal sound).
-        public static float Volume = 1f, MusicVolume = .22f;
+        public static float Volume = 1f, MusicVolume = .6f;
         public const float Duck = .45f, DuckTime = .6f;
         public static bool Muted
         {
@@ -33,7 +33,8 @@ namespace FamilyAdventure.Presentation
             Played++; Last = sound;
             if (Muted || !Application.isPlaying) return;
             Ready();
-            source.PlayOneShot(Clip(sound), sound == Sfx.Oops ? Volume * .6f : Volume);
+            // The bump and the countdown ticks stay softer than the goal sounds.
+            source.PlayOneShot(Clip(sound), sound == Sfx.Oops ? Volume * .6f : sound == Sfx.Tick ? Volume * .5f : Volume);
             MusicPlayer.Ducked = DuckTime;
         }
 
@@ -108,9 +109,9 @@ namespace FamilyAdventure.Presentation
                 int first = Mathf.RoundToInt(p.start * Rate), count = Mathf.RoundToInt(p.length * Rate);
                 for (int i = 0; i < count && first + i < data.Length; i++) data[first + i] += p.gain * p.wave((float)i / Rate, p.length);
             }
-            // Never clip.
+            // Every sound as loud as it can be without clipping (well over the music).
             float peak = 0; foreach (var v in data) peak = Mathf.Max(peak, Mathf.Abs(v));
-            if (peak > .95f) for (int i = 0; i < data.Length; i++) data[i] *= .95f / peak;
+            if (peak > 0) for (int i = 0; i < data.Length; i++) data[i] *= .95f / peak;
             return data;
         }
         // A short attack, then a fade that reaches silence at the end.
