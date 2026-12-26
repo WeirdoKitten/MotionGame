@@ -4,7 +4,7 @@ using UnityEngine.Rendering;
 
 namespace FamilyAdventure.Presentation
 {
-    // Cached procedural 3D meshes and URP Unlit materials for PoseAvatar3D.
+    // Cached procedural 3D meshes and soft-lit materials for PoseAvatar3D.
     // All assets use null-safe caching so Enter Play Mode without Domain Reload stays safe.
     internal static class Avatar3DArt
     {
@@ -25,32 +25,36 @@ namespace FamilyAdventure.Presentation
             Material mat;
             switch (name)
             {
-                case "skin": mat = CreateLit(new Color32(255, 207, 168, 255), .24f, 0f, .26f); break;
-                case "skin-shade": mat = CreateLit(new Color32(242, 182, 145, 255), .22f, 0f, .24f); break;
-                case "cheek": mat = CreateLit(new Color32(248, 146, 142, 255), .18f, 0f, .28f); break;
-                case "hair": mat = CreateLit(new Color32(107, 63, 34, 255), .38f, 0f, .18f); break;
-                case "hair-light": mat = CreateLit(new Color32(138, 84, 46, 255), .45f, 0f, .20f); break;
-                case "shirt": mat = CreateLit(new Color32(255, 251, 242, 255), .20f, 0f, .26f); break;
-                case "shirt-trim": mat = CreateLit(new Color32(226, 220, 208, 255), .18f, 0f, .22f); break;
-                case "star": mat = CreateLit(new Color32(255, 204, 54, 255), .72f, .35f, .36f); break;
-                case "shorts": mat = CreateLit(new Color32(46, 72, 122, 255), .22f, 0f, .20f); break;
-                case "shoe-blue": mat = CreateLit(new Color32(58, 134, 217, 255), .36f, 0f, .22f); break;
-                case "shoe-white": mat = CreateLit(new Color32(250, 250, 252, 255), .28f, 0f, .26f); break;
-                case "eye-dark": mat = CreateLit(new Color32(44, 26, 16, 255), .85f, .05f, .08f); break;
-                case "eye-white": mat = CreateLit(Color.white, .65f, 0f, .45f); break;
-                case "mouth": mat = CreateLit(new Color32(126, 44, 38, 255), .30f, 0f, .16f); break;
-                case "tongue": mat = CreateLit(new Color32(240, 122, 130, 255), .35f, 0f, .24f); break;
+                case "skin": mat = CreateLit(new Color32(255, 207, 168, 255)); break;
+                case "skin-shade": mat = CreateLit(new Color32(242, 182, 145, 255)); break;
+                case "cheek": mat = CreateLit(new Color32(248, 146, 142, 255)); break;
+                case "hair": mat = CreateLit(new Color32(107, 63, 34, 255)); break;
+                case "hair-light": mat = CreateLit(new Color32(138, 84, 46, 255)); break;
+                case "shirt": mat = CreateLit(new Color32(255, 251, 242, 255)); break;
+                case "shirt-trim": mat = CreateLit(new Color32(226, 220, 208, 255)); break;
+                case "star": mat = CreateLit(new Color32(255, 204, 54, 255)); break;
+                case "shorts": mat = CreateLit(new Color32(46, 72, 122, 255)); break;
+                case "shoe-blue": mat = CreateLit(new Color32(58, 134, 217, 255)); break;
+                case "shoe-white": mat = CreateLit(new Color32(250, 250, 252, 255)); break;
+                case "eye-dark": mat = CreateLit(new Color32(44, 26, 16, 255)); break;
+                case "eye-white": mat = CreateLit(Color.white); break;
+                case "mouth": mat = CreateLit(new Color32(126, 44, 38, 255)); break;
+                case "tongue": mat = CreateLit(new Color32(240, 122, 130, 255)); break;
                 case "shadow": mat = CreateShadowMat(); break;
-                default: mat = CreateLit(Color.white, .25f, 0f, .22f); break;
+                default: mat = CreateLit(Color.white); break;
             }
 
             Materials[name] = mat;
             return mat;
         }
 
-        static Material CreateLit(Color color, float smoothness, float metallic, float emissionFactor)
+        internal static Shader SoftLitShader =>
+            Resources.Load<Shader>("Characters/AvatarSoftLit") ??
+            Shader.Find("Universal Render Pipeline/Unlit");
+
+        static Material CreateLit(Color color)
         {
-            var shader = Shader.Find("Universal Render Pipeline/Unlit")
+            var shader = SoftLitShader
                 ?? Shader.Find("Unlit/Color")
                 ?? Shader.Find("Sprites/Default");
             var mat = new Material(shader);

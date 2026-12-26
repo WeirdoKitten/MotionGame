@@ -88,7 +88,7 @@ namespace FamilyAdventure.Presentation
             var rig = new HumanoidCharacterRig(instance.transform);
             if (rig.Bone(HumanBodyBones.Hips) == null || rig.restLegLength < 1e-4f) { Object.Destroy(instance); return null; }
             SetLayer(instance.transform, layer);
-            ClayMaterials(instance);
+            ApplySoftLighting(instance);
             return rig;
         }
 
@@ -194,11 +194,10 @@ namespace FamilyAdventure.Presentation
             if (avatar != null && avatar.isValid && avatar.isHuman) { avatar.name = "CH_ChibiBoy (runtime)"; Animator.avatar = avatar; }
         }
 
-        // Flat unlit look on URP: switch every material to URP/Unlit with no lights or shadows; the three textures
-        // are put back by material name if the embedded ones did not come in.
-        static void ClayMaterials(GameObject instance)
+        // Retain the imported base colors and restore any textures missing from the FBX import.
+        static void ApplySoftLighting(GameObject instance)
         {
-            var unlit = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Texture");
+            var shader = Avatar3DArt.SoftLitShader ?? Shader.Find("Unlit/Texture");
             foreach (var r in instance.GetComponentsInChildren<Renderer>(true))
             {
                 var mats = r.materials;
@@ -208,11 +207,7 @@ namespace FamilyAdventure.Presentation
                     if (m == null) continue;
                     Texture tex = m.HasProperty("_BaseMap") ? m.GetTexture("_BaseMap") : m.HasProperty("_MainTex") ? m.GetTexture("_MainTex") : null;
                     Color color = m.HasProperty("_BaseColor") ? m.GetColor("_BaseColor") : m.HasProperty("_Color") ? m.GetColor("_Color") : Color.white;
-                    if (unlit != null && m.shader != unlit)
-                    {
-                        m = new Material(unlit) { name = mats[i].name };
-                        mats[i] = m;
-                    }
+                    if (shader != null) m.shader = shader;
                     if (tex == null) tex = TextureFor(m.name);
                     if (m.HasProperty("_BaseMap") && tex != null) m.SetTexture("_BaseMap", tex);
                     if (m.HasProperty("_MainTex") && tex != null) m.SetTexture("_MainTex", tex);
