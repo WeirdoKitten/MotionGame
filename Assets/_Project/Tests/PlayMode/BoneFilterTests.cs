@@ -384,6 +384,15 @@ namespace FamilyAdventure.PlayTests
                 Assert.That(avatar.Noise(PoseAvatar3D.BoneLUpperArm).Calibrated, Is.True);
                 Assert.That(avatar.Noise(PoseAvatar3D.BoneLUpperArm).EigenRatio(), Is.GreaterThan(2));
 
+                // Both One Euro variants on S^2 use the same 3D bone directions and the calibrated noise.
+                foreach (var mode in new[] { BoneFilterMode.DirectionalOneEuro, BoneFilterMode.UniformOneEuro })
+                {
+                    PoseAvatar3D.Filter = mode;
+                    for (int k = 0; k < 40; k++) { Fill(); t += .08f; avatar.ApplyPose(pose, t, .08f); }
+                    Assert.That(avatar.BoneLive(PoseAvatar3D.BoneLUpperArm), Is.True, mode.ToString());
+                    Assert.That(AngleRad(avatar.BoneOutput(PoseAvatar3D.BoneLUpperArm), Vector3.left) * Mathf.Rad2Deg, Is.LessThan(5f), mode.ToString());
+                }
+
                 // One Euro mode uses the same 3D bone directions (only the filter differs); no world landmarks
                 // (MoveNet) falls back to the screen path.
                 PoseAvatar3D.Filter = BoneFilterMode.OneEuro;

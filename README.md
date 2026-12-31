@@ -26,7 +26,7 @@ Setiap ronde: kalibrasi (anak berdiri di dalam garis dengan tangan terentang dan
 3. **Estimasi pose** (`PoseTracker`, Unity Inference Engine, backend CPU):
    - **BlazePose** (Google MediaPipe): detektor orang + landmarker 33 titik.
    - **MoveNet Lightning** (Google): satu jaringan 17 titik, lebih cepat.
-   Bila pose terdeteksi, tangan, kaki, dan pinggul dipakai langsung; frame differencing menjadi cadangan. Pose mentah dari model tidak dihaluskan di sensor: penghalusan jitter dilakukan di avatar (filter tulang Kalman S², Avg + Batas, One Euro, atau tanpa filter), dan ResearchRecorder mencatat landmark mentahnya.
+   Bila pose terdeteksi, tangan, kaki, dan pinggul dipakai langsung; frame differencing menjadi cadangan. Pose mentah dari model tidak dihaluskan di sensor: penghalusan jitter dilakukan di avatar (filter tulang Kalman S², Avg + Batas, One Euro, One Euro berarah, One Euro seragam, atau tanpa filter), dan ResearchRecorder mencatat landmark mentahnya.
 4. **Cadangan tanpa kamera** – gerakan mouse atau sentuhan dihitung sebagai gerak, sehingga game tetap bisa dicoba dan diuji.
 
 Tombol **Deteksi** di menu misi berganti antara BlazePose, MoveNet, dan gerak kamera saja, untuk membandingkan ketiganya (Jump & Duck paling baik dengan model pose, karena membutuhkan lutut dan mata kaki). Waktu inferensi per frame tampil di pojok kanan bawah saat bermain.
@@ -50,6 +50,7 @@ Script ini menjalankan PlayMode test di Unity batch mode:
 - `MotionGameAppTests` – scene `MotionGame` membuka menu misi; kamera belum menyala sebelum misi dipilih.
 - `MotionGamesPlayTests` – empat permainan pertama merespons gerak (memakai gerak buatan, tanpa kamera), serta uji kinematika Jump & Duck (`JumpDuckBody`) dan `OneEuroFilter`.
 - `KreasiPlayTests` – setiap template gerakan tercapai oleh posenya sendiri dan tidak oleh pose berdiri; timeline mengikuti ketukan dan tempo; senam tersimpan, terbaca, dan terhapus; senam dibuat di layar editor lalu dimainkan (anak tiruan yang meniru kakak senam mendapat bintang, yang diam tidak).
+- `SphereOneEuroTests` – One Euro berarah dan seragam dicocokkan dengan vektor uji acuan, ditambah uji sifatnya (tanpa kamera).
 - `PoseModelTests` – BlazePose dan MoveNet dijalankan pada foto uji; hasil waktu dan posisi ditulis ke `Builds/pose-model-comparison.md`.
 
 Hasil test ada di `Logs/playmode-results.xml`, screenshot di `Builds/Screenshots/`.

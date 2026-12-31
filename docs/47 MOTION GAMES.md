@@ -41,7 +41,7 @@ Spesifikasi sumber: `docs/motion/` (GDD Star Catch, Follow the Line, Avoid the R
 - Air terjun latar utama: dipendekkan agar berhenti di buih (tidak mengenai jembatan) dan condong ~10° ke kiri
   mengikuti gambar (`WaterFlow.Fall.slant`).
 - Tes: `MotionGamesPlayTests` (ketuk rumah, menu, ketiga game dengan gerak disuntikkan).
-- Tampilan pemain setelah mapping: selalu **Karakter 3D** (tombol pilihan di menu disembunyikan dulu; `MotionGame.UseAvatar3D = false` untuk skeleton). Pilihan: Karakter 3D (`PoseAvatar3D`, filter Kalman S² atau One Euro) atau
+- Tampilan pemain setelah mapping: selalu **Karakter 3D** (tombol pilihan di menu disembunyikan dulu; `MotionGame.UseAvatar3D = false` untuk skeleton). Pilihan: Karakter 3D (`PoseAvatar3D`, filter Kalman S², Avg + Batas, tiga varian One Euro, atau tanpa filter) atau
   **Skeleton** (`PoseSkeleton`): garis dan titik sendi tepat di posisi yang dilaporkan model (One Euro 2D, sendi yang
   melompat terlalu jauh dari induknya ditarik ke panjang tulang wajar). Karakter 2D kartun sudah dihapus.
 - **Dua karakter 3D** (tombol **Karakter: Anak / Chibi** di menu dan kiri-bawah saat main; `CharacterSwitcher.cs`,
@@ -150,6 +150,19 @@ Spesifikasi sumber: `docs/motion/` (GDD Star Catch, Follow the Line, Avoid the R
     Tombol Filter: **Kalman S²** → **One Euro** (jalur layar 2D lama) → **Tanpa filter** (`BoneFilterMode.Raw`: arah 12
     tulang langsung dari world landmarks tiap sampel, tanpa Kalman dan tanpa penghalusan tampilan; posisi akar tetap
     One Euro). Mode tanpa filter untuk demo dan melihat noise dengan mata; angka eksperimen tetap lewat replay CSV.
+  - **One Euro berarah dan seragam** (`SphereOneEuro.cs`, mode `DirectionalOneEuro` dan `UniformOneEuro`; tombol Filter:
+    **Euro berarah** dan **Euro seragam**, setelah One Euro). Metode usulan TA dan pembandingnya. Arah tulang disaring
+    di bidang singgung S², tanpa langkah prediksi. Tiap sampel, dengan ν = inovasi di bidang singgung dan R = kovarians
+    2×2 dari K1 + K2 pada arah tersaring:
+    1. Nilai eigen R memberi σ₁, σ₂ dan dua sumbu; σ̄ = √(tr(R)/2).
+    2. Laju tersaring ω += α(1 Hz) (ν/dt − ω), lalu diproyeksikan ke tiap sumbu.
+    3. Cutoff per sumbu: fᵢ = f_min · σ̄/σᵢ + β · max(0, |ωᵢ| − k·σᵢ/dt), dengan α(f) = 1 / (1 + 1/(2π f dt)).
+    4. Koreksi per sumbu α(fᵢ)·νᵢ, kembali ke S² lewat peta eksponensial; basis dan ω ikut parallel transport.
+
+    Versi seragam memakai langkah dan sumbu yang sama, tetapi σ₁ = σ₂ = σ̄. Nilai awal f_min 0,2 Hz, β 2, k 1; belum
+    disetel dengan rekaman nyata. dt dihitung dari sampel terakhir tulang itu sendiri. Bila σ₁ ≈ σ₂ (misalnya lengan
+    menghadap kamera), sumbu eigen tidak stabil, sehingga hasil saat bergerak bisa peka terhadap kalibrasi. Keluaran
+    C# dicocokkan dengan implementasi acuan Python lewat `Tests/PlayMode/Data/one_euro_reference.csv`.
   - MoveNet Lightning (Google, dari `Xenova/movenet-singlepose-lightning`, Apache-2.0): `movenet_lightning.onnx`
     (9,4 MB), input int 192x192. 17 titik; dipakai pergelangan tangan dan mata kaki.
 - `PoseTracker`: gambar kamera disiapkan di CPU (affine + bilinear), model dijalankan di backend CPU tiap 0,08 dtk.

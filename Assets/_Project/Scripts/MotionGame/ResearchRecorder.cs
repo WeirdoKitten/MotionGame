@@ -65,6 +65,9 @@ namespace FamilyAdventure.Presentation
             writer.WriteLine("# app=" + Application.version + "; unity=" + Application.unityVersion);
             writer.WriteLine("# model=" + model + "; filter=" + PoseAvatar3D.Filter + "; character=" + CharacterSwitcher.Name + "; avatar=" + (avatar is PoseAvatar3D ? "3D" : "2D")
                 + "; pose_interval_s=" + MotionSensor.PoseInterval.ToString(Inv));
+            if (PoseAvatar3D.Filter == BoneFilterMode.DirectionalOneEuro || PoseAvatar3D.Filter == BoneFilterMode.UniformOneEuro)
+                writer.WriteLine("# one_euro_s2: min_cutoff_hz=" + SphereOneEuro.DefaultMinCutoff.ToString(Inv) + "; beta=" + SphereOneEuro.DefaultBeta.ToString(Inv)
+                    + "; derivative_cutoff_hz=" + SphereOneEuro.DerivativeCutoff.ToString(Inv) + "; noise_gain=" + SphereOneEuro.NoiseGain.ToString(Inv));
             writer.WriteLine("# units: t = seconds since start (end of the model run); *_u,*_v = mirrored screen 0..1 (v up); *_z = relative image depth;");
             writer.WriteLine("#        *_wx,*_wy,*_wz = world landmarks in metres, hip-centred, mirrored (x right, y up, z negative = closer);");
             writer.WriteLine("#        *_vis,*_pres = raw model scores; *_seen = joint used (1) or not (0); b_* = live bone filter (direction, NIS, live)");
@@ -125,7 +128,7 @@ namespace FamilyAdventure.Presentation
             }
             for (int b = 0; b < PoseAvatar3D.BoneCount; b++)
             {
-                // Filter output of the active mode (Kalman S², Avg + Batas, One Euro or raw, all on the 3D direction); NIS only for Kalman.
+                // Filter output of the active mode (Kalman S², Avg + Batas, a One Euro variant or raw, all on the 3D direction); NIS only for Kalman.
                 if (a3 == null || !p.found || !a3.BoneHasOutput(b)) { line.Append(",,,,,"); continue; }
                 var d = a3.BoneOutput(b);
                 line.Append(','); Num(d.x, "0.000000"); line.Append(','); Num(d.y, "0.000000"); line.Append(','); Num(d.z, "0.000000");
