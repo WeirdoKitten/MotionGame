@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Linq;
 using FamilyAdventure.Presentation;
 using NUnit.Framework;
 using UnityEngine;
@@ -699,6 +700,63 @@ namespace FamilyAdventure.PlayTests
             Vector3 goal = Quaternion.AngleAxis(64f, Vector3.up) * Vector3.right;
             for (int i = 0; i < 60; i++) f.Update(goal, .08, noise, .25f, .8, 2, 1, true);
             Assert.That(Vector3.Angle(f.D, goal), Is.LessThan(.5f));
+        }
+
+        // Reference outputs for the Python replay (analysis/test_motionfilters.py): a fixed noisy swing fed to every
+        // One Euro variant with two settings. Written to <temporaryCachePath>/filter_reference.csv; the copy in
+        // analysis/fixtures must match it (regenerate and copy after changing a filter).
+        [Test] public void ReplayReference_WritesFilterOutputsForPython()
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            var noise = new BoneNoise();
+            System.Array.Clear(noise.SigmaDelta, 0, 9);
+            noise.SigmaDelta[0, 0] = 2.1e-5; noise.SigmaDelta[1, 1] = 1.9e-5; noise.SigmaDelta[2, 2] = 1.1e-4;
+            noise.SigmaDelta[0, 1] = noise.SigmaDelta[1, 0] = 3e-6; noise.SigmaDelta[0, 2] = noise.SigmaDelta[2, 0] = -8e-6;
+            noise.SigmaDelta[1, 2] = noise.SigmaDelta[2, 1] = 5e-6;
+            noise.Length = .24f; noise.Calibrated = true; noise.Samples = 60;
+            var rng = new System.Random(11);
+            float G() { double u = 1 - rng.NextDouble(), v = rng.NextDouble(); return (float)(System.Math.Sqrt(-2 * System.Math.Log(u)) * System.Math.Cos(2 * System.Math.PI * v)); }
+            var zs = new Vector3[240]; var dts = new float[240];
+            for (int i = 0; i < zs.Length; i++)
+            {
+                dts[i] = i % 37 == 5 ? .16f : .08f; // now and then a missed sample
+                float a = 35f * Mathf.Sin(i * .09f), e = 20f * Mathf.Sin(i * .031f);
+                Vector3 d = Quaternion.Euler(e, a, 0f) * new Vector3(-1f, 0f, 0f);
+                zs[i] = (d * .24f + new Vector3(G() * .004f, G() * .004f, G() * .01f)).normalized;
+            }
+            var sb = new System.Text.StringBuilder();
+            sb.Append("# sigma ").Append(string.Join(" ", new[] { noise.SigmaDelta[0, 0], noise.SigmaDelta[0, 1], noise.SigmaDelta[0, 2], noise.SigmaDelta[1, 1], noise.SigmaDelta[1, 2], noise.SigmaDelta[2, 2] }.Select(v => v.ToString("R", inv))))
+              .Append(" L ").Append(noise.Length.ToString("R", inv)).Append('\n');
+            sb.Append("family,fmin,beta,k,i,t,dt,zx,zy,zz,ox,oy,oz\n");
+            foreach (var (family, fmin, beta, k) in new[] { ("asli", .8f, 2f, 0f), ("asli", .1f, 8f, 0f), ("singgung", .4f, 4f, 0f), ("seragam", .4f, 8f, 1f), ("seragam", 1.6f, 1f, .5f), ("berarah", .4f, 8f, 1f), ("berarah", .2f, 16f, 2f) })
+            {
+                var euro = new[] { new OneEuroFilter(fmin, beta, 1f), new OneEuroFilter(fmin, beta, 1f), new OneEuroFilter(fmin, beta, 1f) };
+                var sphere = new DirectionalOneEuro();
+                float t = 0f;
+                for (int i = 0; i < zs.Length; i++)
+                {
+                    t += dts[i];
+                    Vector3 z = zs[i], o;
+                    if (family == "asli")
+                    {
+                        var f = new Vector3(euro[0].Filter(z.x, t), euro[1].Filter(z.y, t), euro[2].Filter(z.z, t));
+                        o = f.sqrMagnitude > 1e-6f ? f.normalized : z;
+                    }
+                    else
+                    {
+                        if (i == 0) sphere.Reset(z);
+                        else sphere.Update(z, dts[i], noise, noise.Length, fmin, beta, family == "singgung" ? 0 : k, family == "berarah");
+                        o = sphere.D;
+                    }
+                    sb.Append(family).Append(',').Append(fmin.ToString("R", inv)).Append(',').Append(beta.ToString("R", inv)).Append(',').Append(k.ToString("R", inv))
+                      .Append(',').Append(i).Append(',').Append(t.ToString("R", inv)).Append(',').Append(dts[i].ToString("R", inv))
+                      .Append(',').Append(z.x.ToString("R", inv)).Append(',').Append(z.y.ToString("R", inv)).Append(',').Append(z.z.ToString("R", inv))
+                      .Append(',').Append(o.x.ToString("R", inv)).Append(',').Append(o.y.ToString("R", inv)).Append(',').Append(o.z.ToString("R", inv)).Append('\n');
+                }
+            }
+            string path = System.IO.Path.Combine(Application.temporaryCachePath, "filter_reference.csv");
+            System.IO.File.WriteAllText(path, sb.ToString());
+            Assert.That(System.IO.File.Exists(path));
         }
 }
 }

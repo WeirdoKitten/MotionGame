@@ -185,7 +185,9 @@ namespace FamilyAdventure.Presentation
 
         // Uncertainty-aware bone filter (K1-K3, see BoneDirectionFilter.cs): one SphereKalman per limb bone,
         // driven by BlazePose world landmarks. Upper arm, forearm, thigh, shin for the left then right side.
-        public static BoneFilterMode Filter = BoneFilterMode.KalmanS2;
+        // Default: One Euro with the calibrated noise threshold (uniform), the most consistent winner of the synthetic
+        // feasibility study at 100-125 ms of added lag (BoneFilterFeasibilityTests). Kalman S² stays selectable.
+        public static BoneFilterMode Filter = BoneFilterMode.OneEuroUniform;
         // Bones 0-7 are limbs. Bones 8-11 are "virtual" bones that give the torso and head their full orientation:
         // up (hips -> shoulders, shoulders -> ears) and right (left -> right shoulder, left -> right ear). Each end is
         // the midpoint of one or two joints, so the same K1-K3 filter handles them.
@@ -957,7 +959,7 @@ namespace FamilyAdventure.Presentation
         public static float CascadeEuroMinCutoff = .8f, CascadeEuroBeta = 2f;
         // Tangent-plane One Euro modes (tangent, uniform, directional): min cutoff (Hz), beta (per rad/s) and the
         // noise threshold k (in sigmas per sample; the tangent mode always uses 0).
-        public static float SphereEuroMinCutoff = .8f, SphereEuroBeta = 2f, SphereEuroK = 1f;
+        public static float SphereEuroMinCutoff = .4f, SphereEuroBeta = 8f, SphereEuroK = 1f;
         public static bool IsSphereEuro(BoneFilterMode m) => m == BoneFilterMode.OneEuroTangent || m == BoneFilterMode.OneEuroUniform || m == BoneFilterMode.OneEuroDirectional;
         public DirectionalOneEuro BoneSphereEuro(int bone) => boneSphereEuro[bone];
         // Kalman with speed-driven process noise: a 10x lower base Q (smoother when still), raised by the larger of

@@ -148,6 +148,7 @@ Spesifikasi sumber: `docs/motion/` (GDD Star Catch, Follow the Line, Avoid the R
     dicetak ke Console (`[BoneFilter] ...`, σ per sumbu dan rasio eigen). Tanpa world landmarks (MoveNet) atau
     di mode One Euro 2D, rig kembali ke jalur layar 2D. Nilai Q dan gate disetel lewat simulasi sintetis, belum
     dengan rekaman nyata.
+    Filter bawaan sejak studi kelayakan sintetis: **One Euro seragam** (fmin 0,4, beta 8, k 1), yang paling konsisten unggul pada tambahan lag 100–125 ms (`BoneFilterFeasibilityTests`).
     Tombol Filter (urutan): **Kalman S²** → **Kalman S² adaptif** → **Kalman S² + Euro** → **One Euro asli** →
     **One Euro singgung** → **One Euro seragam** → **One Euro berarah** → **One Euro 2D** → **Avg + Batas** → **Tanpa filter**.
     - *One Euro asli* (`OneEuro`): One Euro per komponen x/y/z arah tulang, lalu dinormalisasi (min cutoff 1,2, beta 0,5).
@@ -156,7 +157,7 @@ Spesifikasi sumber: `docs/motion/` (GDD Star Catch, Follow the Line, Avoid the R
       bidang singgung bola (Log/Exp, basis ikut diputar). *Singgung*: f = fmin + β|ω_i|. *Seragam*: + ambang noise,
       f = fmin + β·max(0, |ω_i| − kσ_rata/Δt). *Berarah*: σ per sumbu eigen R = BᵀΣB/L², f_i = fmin·σ_rata/σ_i +
       β·max(0, |ω_i| − kσ_i/Δt), σ_rata = √((σ1² + σ2²)/2). Laju ω dihaluskan 1 Hz. Parameter `SphereEuroMinCutoff`,
-      `SphereEuroBeta`, `SphereEuroK` (bawaan 0,8 / 2 / 1) ditulis ke CSV (`# filter_params`). Kalau σ1 ≈ σ2, sumbu
+      `SphereEuroBeta`, `SphereEuroK` (bawaan 0,4 / 8 / 1) ditulis ke CSV (`# filter_params`). Kalau σ1 ≈ σ2, sumbu
       eigen tidak tentu; kode memakai sumbu basis supaya pembulatan tidak memutar sumbu ambang.
     - *Kalman S² adaptif* (`KalmanSpeed`): Q dasar 10× lebih kecil (0,03, lebih halus saat diam), dinaikkan oleh
       yang terbesar dari skala NIS dan 1 + (kecepatan / 0,5 rad/s)², dengan kecepatan = perkiraan kecepatan sudut
