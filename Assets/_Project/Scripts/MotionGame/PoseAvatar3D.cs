@@ -234,6 +234,80 @@ namespace FamilyAdventure.Presentation
         readonly WindowBoundaryFilter[] jointAvg = new WindowBoundaryFilter[PoseResult.JointCount];
         readonly WindowBoundaryFilter[] limbAvg = new WindowBoundaryFilter[4];
         public Vector3 BoneOutput(int bone) => boneOut[bone];
+
+        // Lag cap (0 = off): the filtered bone may not stay further from the newest raw direction than the raw
+        // direction of LagCapSeconds ago was, plus LagCapMargin x the bone's noise (so noise alone never trips it).
+        // Applied to the filter output and to the displayed direction; the filters' own state is left alone.
+        // Measures lag behind the newest pose sample; the 12.5 Hz sampling itself adds its own delay on top.
+        public static float LagCapSeconds = 0f;
+        public static float LagCapMargin = 1f;
+        const int LagHistory = 8;
+        readonly Vector3[] lagDir = new Vector3[BoneCount * LagHistory];
+        readonly float[] lagTime = new float[BoneCount * LagHistory];
+        readonly int[] lagCount = new int[BoneCount], lagHead = new int[BoneCount];
+        readonly float[] lagLength = new float[BoneCount];
+
+        void PushLagHistory(int b, Vector3 dir, float time, float length)
+        {
+            if (lagCount[b] > 0 && time - lagTime[b * LagHistory + (lagHead[b] + LagHistory - 1) % LagHistory] > HoldTime) lagCount[b] = 0;
+            lagDir[b * LagHistory + lagHead[b]] = dir; lagTime[b * LagHistory + lagHead[b]] = time;
+            lagHead[b] = (lagHead[b] + 1) % LagHistory; lagCount[b] = Mathf.Min(LagHistory, lagCount[b] + 1);
+            lagLength[b] = length;
+        }
+
+        // Raw direction at `time`, between the two samples around it (the oldest kept one if older).
+        Vector3 RawAt(int b, float time)
+        {
+            int newest = (lagHead[b] + LagHistory - 1) % LagHistory;
+            Vector3 later = lagDir[b * LagHistory + newest]; float laterT = lagTime[b * LagHistory + newest];
+            for (int k = 1; k < lagCount[b]; k++)
+            {
+                int i = (newest - k + LagHistory) % LagHistory;
+                Vector3 d = lagDir[b * LagHistory + i]; float dT = lagTime[b * LagHistory + i];
+                if (dT <= time)
+                {
+                    float span = laterT - dT;
+                    return span > 1e-5f ? Vector3.Slerp(d, later, Mathf.Clamp01((time - dT) / span)).normalized : later;
+                }
+                later = d; laterT = dT;
+            }
+            return later;
+        }
+
+        Vector3 CapLag(int b, Vector3 v)
+        {
+            if (LagCapSeconds <= 0f || lagCount[b] == 0 || v.sqrMagnitude < .5f) return v;
+            int newest = (lagHead[b] + LagHistory - 1) % LagHistory;
+            Vector3 now = lagDir[b * LagHistory + newest];
+            Vector3 then = RawAt(b, lagTime[b * LagHistory + newest] - LagCapSeconds);
+            Vector3 e1 = Vector3.Cross(now, Mathf.Abs(now.y) < .9f ? Vector3.up : Vector3.right).normalized, e2 = Vector3.Cross(now, e1);
+            boneNoise[b].Tangent(e1, e2, lagLength[b], out double r11, out _, out double r22);
+            float sigma = (float)System.Math.Sqrt(.5 * (r11 + r22)) * Mathf.Rad2Deg;
+            float allowed = Vector3.Angle(then, now) + LagCapMargin * sigma;
+            float off = Vector3.Angle(v, now);
+            return off > allowed && off > 1e-3f ? Vector3.Slerp(now, v, allowed / off).normalized : v;
+        }
+        readonly OneEuroFilter[] boneEuroCascade = new OneEuroFilter[BoneCount * 3];
+        // Drawn direction of a limb bone (0-7) from the final skeleton points (after limits, grounding and foot
+        // planting), in every mode including One Euro 2D. For comparing modes on what is actually drawn.
+        public Vector3 DrawnLimbDirection(int bone)
+        {
+            Vector3 a, c;
+            switch (bone)
+            {
+                case BoneLUpperArm: a = drawnShoulder[0]; c = drawnElbow[0]; break;
+                case BoneLForearm: a = drawnElbow[0]; c = drawnWrist[0]; break;
+                case BoneRUpperArm: a = drawnShoulder[1]; c = drawnElbow[1]; break;
+                case BoneRForearm: a = drawnElbow[1]; c = drawnWrist[1]; break;
+                case BoneLThigh: a = lastHipL; c = lastKneeL; break;
+                case BoneLShin: a = lastKneeL; c = lastAnkleL; break;
+                case BoneRThigh: a = lastHipR; c = lastKneeR; break;
+                default: a = lastKneeR; c = lastAnkleR; break;
+            }
+            Vector3 d = c - a;
+            return d.sqrMagnitude > 1e-10f ? d.normalized : Vector3.down;
+        }
+        readonly Vector3[] drawnShoulder = new Vector3[2], drawnElbow = new Vector3[2], drawnWrist = new Vector3[2];
         public bool BoneHasOutput(int bone) => bonesActive && boneSeen[bone];
         public Quaternion TorsoRotation => smoothTorsoRot;
         public Quaternion HeadRotation => smoothHeadRot;
@@ -289,29 +363,25 @@ namespace FamilyAdventure.Presentation
                 jointFilterX[i] = new OneEuroFilter(1.6f, .015f, 1f);
                 jointFilterY[i] = new OneEuroFilter(1.6f, .015f, 1f);
                 jointFilterZ[i] = new OneEuroFilter(1.2f, .008f, 1f);
-                jointAvg[i] = new WindowBoundaryFilter(WindowBoundaryFilter.DefaultWindowSize, deadzone: .004f, boundary: .015f, holdTime: .15f, glideTime: .07f);
+                jointAvg[i] = new WindowBoundaryFilter(WindowBoundaryFilter.DefaultWindowSize);
             }
             for (int i = 0; i < 4; i++)
             {
                 limbFilterX[i] = new OneEuroFilter(1.6f, .015f, 1f);
-                limbAvg[i] = new WindowBoundaryFilter(WindowBoundaryFilter.DefaultWindowSize, deadzone: .004f, boundary: .015f, holdTime: .15f, glideTime: .07f);
+                limbAvg[i] = new WindowBoundaryFilter(WindowBoundaryFilter.DefaultWindowSize);
                 if (i == 0) for (int b = 0; b < BoneCount; b++)
                 {
                     boneFilter[b] = new SphereKalman();
                     boneNoise[b] = new BoneNoise();
                     boneSphereEuro[b] = new SphereOneEuro();
                     for (int c = 0; c < 3; c++) boneEuro[b * 3 + c] = new OneEuroFilter(BoneEuroMinCutoff, BoneEuroBeta, 1f);
-                    bool core = b >= BoneTorsoUp;
-                    boneAvg[b] = new WindowBoundaryFilter(
-                        WindowBoundaryFilter.DefaultWindowSize,
-                        deadzone: core ? .02f : .025f,      // ~1.1 - 1.4 deg
-                        boundary: core ? .07f : .08f,       // ~4.0 - 4.6 deg
-                        holdTime: core ? .20f : .15f,
-                        glideTime: core ? .10f : .08f);
+                    for (int c = 0; c < 3; c++) boneEuroCascade[b * 3 + c] = new OneEuroFilter(CascadeEuroMinCutoff, CascadeEuroBeta, 1f);
+                    boneAvg[b] = new WindowBoundaryFilter(WindowBoundaryFilter.DefaultWindowSize);
                 }
                 limbFilterY[i] = new OneEuroFilter(1.6f, .015f, 1f);
             }
 
+            ApplyAvgSettings();
             BuildStudio();
             BuildCharacter();
             EnsureRenderTexture(RefW, RefH);
@@ -596,8 +666,8 @@ namespace FamilyAdventure.Presentation
             bonesActive = false; lastBoneTime = -1f;
             hasFloor = false; groundShift = 0f; hipTrust = 1f;
             rootLock.Reset(); elbowLockL.Reset(); elbowLockR.Reset(); scaleLock.Reset(); refScale = 0f;
-            for (int e = 0; e < boneEuro.Length; e++) boneEuro[e]?.Reset();
-            for (int b = 0; b < BoneCount; b++) { boneAvg[b]?.Reset(); boneHasRaw[b] = false; }
+            for (int e = 0; e < boneEuro.Length; e++) { boneEuro[e]?.Reset(); boneEuroCascade[e]?.Reset(); }
+            for (int b = 0; b < BoneCount; b++) { boneAvg[b]?.Reset(); boneHasRaw[b] = false; lagCount[b] = 0; }
             for (int i = 0; i < PoseResult.JointCount; i++) jointAvg[i]?.Reset();
             for (int i = 0; i < 4; i++) limbAvg[i]?.Reset();
             for (int f = 0; f < 2; f++) { planted[f] = stepping[f] = hasPrevAnkle[f] = hasShownFootYaw[f] = false; plantWeight[f] = outsideTime[f] = 0f; }
@@ -694,18 +764,21 @@ namespace FamilyAdventure.Presentation
             bool avgMode = Filter == BoneFilterMode.AvgBoundary;
             if (avgMode)
             {
-                // AvgBoundary runs its rolling N-tick average + boundary + glide on every render tick so a
-                // 100-tick window stays responsive at 60 FPS instead of waiting ~8 s at the 12.5 Hz pose rate.
+                if (avgSettingsVersion != AvgBoundarySettings.Version) ApplyAvgSettings();
+                // The original rule (for comparison only) pushed every render tick into a 100-tick window.
+                bool avgFresh = newSample || AvgBoundarySettings.LegacyFrameWindow;
+                // AvgBoundary glides on every render tick, but only a fresh pose sample enters the average: the window
+                // is AvgBoundarySettings.WindowSeconds of real samples on any phone, not N render frames.
                 for (int i = 0; i < PoseResult.JointCount; i++)
                 {
                     if (!pose.jointSeen[i] || !IsFinite(pose.joints[i])) continue;
                     float rawZ = float.IsNaN(pose.jointZ[i]) || float.IsInfinity(pose.jointZ[i]) ? 0f : Mathf.Clamp(pose.jointZ[i], -.45f, .45f);
-                    filteredJoints[i] = jointAvg[i].FilterPoint(new Vector3(pose.joints[i].x, pose.joints[i].y, rawZ), dt);
+                    filteredJoints[i] = jointAvg[i].FilterPoint(new Vector3(pose.joints[i].x, pose.joints[i].y, rawZ), dt, avgFresh);
                 }
                 for (int i = 0; i < 4; i++)
                 {
                     if (!pose.seen[i] || !IsFinite(pose.limbs[i])) continue;
-                    Vector3 f = limbAvg[i].FilterPoint(new Vector3(pose.limbs[i].x, pose.limbs[i].y, 0f), dt);
+                    Vector3 f = limbAvg[i].FilterPoint(new Vector3(pose.limbs[i].x, pose.limbs[i].y, 0f), dt, avgFresh);
                     filteredLimbs[i] = new Vector2(f.x, f.y);
                 }
                 if (bonesActive)
@@ -713,7 +786,7 @@ namespace FamilyAdventure.Presentation
                     for (int b = 0; b < BoneCount; b++)
                     {
                         if (!boneHasRaw[b] || !boneSeen[b]) continue;
-                        boneOut[b] = boneAvg[b].FilterDirection(boneRawDir[b], dt);
+                        boneOut[b] = boneAvg[b].FilterDirection(boneRawDir[b], dt, avgFresh);
                     }
                 }
             }
@@ -737,9 +810,11 @@ namespace FamilyAdventure.Presentation
             for (int b = 0; b < BoneCount; b++)
             {
                 if (!BoneLive(b)) continue;
+                if (LagCapSeconds > 0f && Filter != BoneFilterMode.Raw) boneOut[b] = CapLag(b, boneOut[b]);
                 Vector3 target = boneOut[b];
                 // No extra display smoothing in Raw (shows jitter) or AvgBoundary (already glides smoothly).
                 boneDisplay[b] = snap || Filter == BoneFilterMode.Raw || avgMode || boneDisplay[b].sqrMagnitude < .5f ? target : Vector3.Slerp(boneDisplay[b], target, alpha).normalized;
+                if (LagCapSeconds > 0f && Filter != BoneFilterMode.Raw) boneDisplay[b] = CapLag(b, boneDisplay[b]);
             }
             hasDisplay = true;
 
@@ -849,6 +924,41 @@ namespace FamilyAdventure.Presentation
         // K3 per pose sample: bone direction from world landmarks -> predict -> gated update with K2 noise.
         // One Euro on the 3D bone direction (per component, then normalised): the classic baseline on the same data.
         const float BoneEuroMinCutoff = 1.2f, BoneEuroBeta = .5f;
+        // Kalman -> One Euro cascade: the One Euro smooths the Kalman output more when still (low min cutoff) and
+        // opens up quickly when the bone moves (high beta), to cut Kalman's still jitter without its lag.
+        const float CascadeEuroMinCutoff = .8f, CascadeEuroBeta = 2f;
+        // Kalman with speed-driven process noise: a 10x lower base Q (smoother when still), raised by the larger of
+        // the NIS scale and 1 + (speed / SpeedQRef)^2, where speed is the filter's own angular speed estimate. NIS
+        // only jumps at the start of a move and falls once the filter catches up; the speed stays high while the
+        // bone keeps moving, so Q does not drop mid-move.
+        const double SpeedQBase = .03, SpeedQRef = .5, SpeedQMaxScale = 2000;
+        // Copies the Avg + Batas settings into every WindowBoundaryFilter. Bone boundaries are angles; torso and head
+        // bones get a slightly tighter boundary and a slower hold/glide (they are longer and steadier). Screen joints use
+        // the same setting scaled to screen units (4.5 deg ~ .015). The deadzone is a fixed share of the boundary.
+        int avgSettingsVersion;
+        void ApplyAvgSettings()
+        {
+            avgSettingsVersion = AvgBoundarySettings.Version;
+            float window = AvgBoundarySettings.WindowSeconds, hold = AvgBoundarySettings.HoldTime, glide = AvgBoundarySettings.GlideTime;
+            float limbRad = AvgBoundarySettings.BoundaryDeg * Mathf.Deg2Rad;
+            void Set(WindowBoundaryFilter f, float boundary, float holdTime, float glideTime)
+            {
+                if (f == null) return;
+                f.WindowSeconds = AvgBoundarySettings.LegacyFrameWindow ? 0f : window;
+                f.Boundary = boundary; f.Deadzone = boundary * .3f;
+                f.HoldTime = holdTime; f.GlideTime = Mathf.Max(.001f, glideTime);
+            }
+            for (int b = 0; b < BoneCount; b++)
+            {
+                bool core = b >= BoneTorsoUp;
+                Set(boneAvg[b], core ? limbRad * .875f : limbRad, core ? hold + .05f : hold, core ? glide * 1.25f : glide);
+            }
+            float screen = .015f * AvgBoundarySettings.BoundaryDeg / AvgBoundarySettings.DefaultBoundaryDeg;
+            for (int i = 0; i < PoseResult.JointCount; i++) Set(jointAvg[i], screen, hold, glide * .875f);
+            for (int i = 0; i < 4; i++) Set(limbAvg[i], screen, hold, glide * .875f);
+        }
+
+        public static bool IsKalman(BoneFilterMode m) => m == BoneFilterMode.KalmanS2 || m == BoneFilterMode.KalmanEuro || m == BoneFilterMode.KalmanSpeed;
 
         void UpdateBones(PoseResult pose, float timestamp, float dt)
         {
@@ -857,7 +967,9 @@ namespace FamilyAdventure.Presentation
             // One Euro on S² (K2 + SphereOneEuro), or Raw (every sample as it is).
             bool raw = Filter == BoneFilterMode.Raw, euro = Filter == BoneFilterMode.OneEuro, avg = Filter == BoneFilterMode.AvgBoundary;
             bool directional = Filter == BoneFilterMode.DirectionalOneEuro, sphereEuro = directional || Filter == BoneFilterMode.UniformOneEuro;
-            bonesActive = pose.hasWorld;
+            bool cascade = Filter == BoneFilterMode.KalmanEuro, speedQ = Filter == BoneFilterMode.KalmanSpeed;
+            // One Euro 2D (the original path) draws the limbs from the 2D screen joints: no 3D bones.
+            bonesActive = pose.hasWorld && Filter != BoneFilterMode.OneEuro2D;
             if (!bonesActive) { lastBoneTime = -1f; return; }
             float step = lastBoneTime >= 0f ? Mathf.Clamp(timestamp - lastBoneTime, 0f, .5f) : 0f;
             lastBoneTime = timestamp;
@@ -872,6 +984,7 @@ namespace FamilyAdventure.Presentation
                 Vector3 z = delta / len;
                 boneRawDir[b] = z;
                 boneHasRaw[b] = true;
+                PushLagHistory(b, z, timestamp, len);
                 var kf = boneFilter[b];
                 if (avg)
                 {
@@ -911,11 +1024,29 @@ namespace FamilyAdventure.Presentation
                 }
                 else
                 {
-                    kf.Predict(step);
+                    double q = -1;
+                    if (speedQ)
+                    {
+                        double speed = kf.Velocity.magnitude, ratio = speed / SpeedQRef;
+                        q = SpeedQBase * System.Math.Min(SpeedQMaxScale, System.Math.Max(kf.ProcessScale, 1 + ratio * ratio));
+                    }
+                    kf.Predict(step, q);
                     boneNoise[b].Tangent(kf.E1, kf.E2, boneNoise[b].Calibrated ? boneNoise[b].Length : len, out double r11, out double r12, out double r22);
                     kf.Update(z, r11, r12, r22);
                 }
                 boneOut[b] = kf.D;
+                if (cascade)
+                {
+                    bool restart = !boneSeen[b] || boneUnseenAge[b] > HoldTime;
+                    Vector3 f = Vector3.zero;
+                    for (int c = 0; c < 3; c++)
+                    {
+                        var e = boneEuroCascade[b * 3 + c];
+                        if (restart) e.Reset();
+                        f[c] = e.Filter(kf.D[c], timestamp);
+                    }
+                    if (f.sqrMagnitude > 1e-6f) boneOut[b] = f.normalized;
+                }
                 boneSeen[b] = true; boneUnseenAge[b] = 0f;
             }
         }
@@ -1364,7 +1495,8 @@ namespace FamilyAdventure.Presentation
                 PlantFoot(1, rh, rLegSeen && !airborne, s, dt, ref rKnee, ref rAnkle, ref rShoe);
             }
             lastSoleL = lShoe - new Vector3(0f, SoleDrop * s, 0f); lastSoleR = rShoe - new Vector3(0f, SoleDrop * s, 0f);
-            lastHipL = lh; lastHipR = rh; lastElbowL = lElbow - ls; lastElbowR = rElbow - rs; lastAnkleL = lAnkle; lastAnkleR = rAnkle; lastKneeL = lKnee; lastKneeR = rKnee;
+            lastHipL = lh; lastHipR = rh; lastElbowL = lElbow - ls; lastElbowR = rElbow - rs;
+            drawnShoulder[0] = ls; drawnShoulder[1] = rs; drawnElbow[0] = lElbow; drawnElbow[1] = rElbow; drawnWrist[0] = lWrist; drawnWrist[1] = rWrist; lastAnkleL = lAnkle; lastAnkleR = rAnkle; lastKneeL = lKnee; lastKneeR = rKnee;
 
             // Head sits snugly on top of the shoulders (no floating gap); nose and ears only tilt/turn it.
             Vector3 headUp = up;

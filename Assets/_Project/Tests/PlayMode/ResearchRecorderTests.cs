@@ -203,9 +203,9 @@ namespace FamilyAdventure.PlayTests
             var filter = menu.GetComponentsInChildren<Button>().First(b => b.name == "FilterMode" && b.transform.IsChildOf(menu.transform.Find("Mission menu/Research panel")));
             var before = PoseAvatar3D.Filter;
             var seen = new System.Collections.Generic.HashSet<BoneFilterMode>();
-            for (int i = 0; i < 6; i++) { filter.onClick.Invoke(); seen.Add(PoseAvatar3D.Filter); }
-            Assert.That(seen, Is.EquivalentTo(new[] { BoneFilterMode.KalmanS2, BoneFilterMode.AvgBoundary, BoneFilterMode.OneEuro,
-                BoneFilterMode.DirectionalOneEuro, BoneFilterMode.UniformOneEuro, BoneFilterMode.Raw }), "Six filter choices");
+            int choices = MotionMissionMenu.FilterCycle.Length;
+            for (int i = 0; i < choices; i++) { filter.onClick.Invoke(); seen.Add(PoseAvatar3D.Filter); }
+            Assert.That(seen, Is.EquivalentTo(System.Enum.GetValues(typeof(BoneFilterMode))), "every filter is a choice, each once per round");
             Assert.That(PoseAvatar3D.Filter, Is.EqualTo(before));
             // The superscript two is drawn larger with rich text, not as a plain "2".
             PoseAvatar3D.Filter = BoneFilterMode.KalmanS2; yield return null;

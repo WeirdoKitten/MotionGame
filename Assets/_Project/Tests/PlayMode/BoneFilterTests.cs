@@ -527,9 +527,45 @@ namespace FamilyAdventure.PlayTests
             Assert.That(AngleRad(f.Held, left) * Mathf.Rad2Deg, Is.LessThan(5f), "bone direction follows a real turn");
         }
 
+        [Test] public void WindowBoundary_TimeWindowCountsOnlyFreshSamples()
+        {
+            // The same 12.5 Hz pose stream, drawn at 30 and at 120 FPS, gives the same window and the same lag.
+            float Half(int fps)
+            {
+                var f = new WindowBoundaryFilter(100, deadzone: .02f, boundary: .07f, holdTime: .15f, glideTime: .08f) { WindowSeconds = .25f };
+                float dt = 1f / fps, t = 0f, next = 0f, poseT = .08f;
+                Vector3 sample = Vector3.down;
+                f.FilterDirection(sample, 0f);
+                Vector3 up = Quaternion.Euler(0, 0, 40f) * Vector3.down;
+                for (int i = 0; i < fps * 3; i++)
+                {
+                    t += dt;
+                    bool fresh = t >= next;
+                    if (fresh) { next += poseT; if (t > .5f) sample = up; }
+                    f.FilterDirection(sample, dt, fresh);
+                    if (t > .5f && AngleRad(f.Held, Vector3.down) * Mathf.Rad2Deg >= 20f) return t - .5f;
+                }
+                return 99f;
+            }
+            float slow = Half(30), fast = Half(120);
+            Assert.That(slow, Is.LessThan(.5f), "a 40 deg move is half way within half a second");
+            Assert.That(Mathf.Abs(slow - fast), Is.LessThan(.1f), $"30 FPS {slow:0.000} s vs 120 FPS {fast:0.000} s");
+
+            // Repeated (not fresh) ticks never enter the window: 3 fresh samples stay 3 entries.
+            var g = new WindowBoundaryFilter(100) { WindowSeconds = 1f };
+            g.FilterPoint(Vector3.zero, 0f);
+            for (int i = 0; i < 20; i++) g.FilterPoint(Vector3.one, .01f, i % 10 == 0);
+            Assert.That(g.Count, Is.EqualTo(3));
+            // Old samples leave the window after WindowSeconds, the newest always stays.
+            for (int i = 0; i < 200; i++) g.FilterPoint(Vector3.one, .01f, false);
+            Assert.That(g.Count, Is.EqualTo(1));
+            Assert.That(g.Average, Is.EqualTo(Vector3.one));
+        }
+
         [UnityTest] public IEnumerator Avatar3D_AvgBoundaryModeLocksJitterAndGlidesOnMove()
         {
             var previous = PoseAvatar3D.Filter;
+            AvgBoundarySettings.ResetDefaults(persist: false);
             PoseAvatar3D.Filter = BoneFilterMode.AvgBoundary;
             var canvasGo = new GameObject("AvgBoundaryCanvas", typeof(RectTransform), typeof(Canvas), typeof(UnityEngine.UI.CanvasScaler));
             canvasGo.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
@@ -577,6 +613,7 @@ namespace FamilyAdventure.PlayTests
             }
             finally
             {
+                AvgBoundarySettings.Reload();
                 PoseAvatar3D.Filter = previous;
                 Object.Destroy(canvasGo);
             }

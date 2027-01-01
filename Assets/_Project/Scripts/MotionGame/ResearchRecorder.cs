@@ -68,6 +68,7 @@ namespace FamilyAdventure.Presentation
             if (PoseAvatar3D.Filter == BoneFilterMode.DirectionalOneEuro || PoseAvatar3D.Filter == BoneFilterMode.UniformOneEuro)
                 writer.WriteLine("# one_euro_s2: min_cutoff_hz=" + SphereOneEuro.DefaultMinCutoff.ToString(Inv) + "; beta=" + SphereOneEuro.DefaultBeta.ToString(Inv)
                     + "; derivative_cutoff_hz=" + SphereOneEuro.DerivativeCutoff.ToString(Inv) + "; noise_gain=" + SphereOneEuro.NoiseGain.ToString(Inv));
+            if (PoseAvatar3D.Filter == BoneFilterMode.AvgBoundary) writer.WriteLine("# avg_boundary: " + AvgBoundarySettings.Describe(Inv));
             writer.WriteLine("# units: t = seconds since start (end of the model run); *_u,*_v = mirrored screen 0..1 (v up); *_z = relative image depth;");
             writer.WriteLine("#        *_wx,*_wy,*_wz = world landmarks in metres, hip-centred, mirrored (x right, y up, z negative = closer);");
             writer.WriteLine("#        *_vis,*_pres = raw model scores; *_seen = joint used (1) or not (0); b_* = live bone filter (direction, NIS, live)");
@@ -128,12 +129,13 @@ namespace FamilyAdventure.Presentation
             }
             for (int b = 0; b < PoseAvatar3D.BoneCount; b++)
             {
-                // Filter output of the active mode (Kalman S², Avg + Batas, a One Euro variant or raw, all on the 3D direction); NIS only for Kalman.
+                // Filter output of the active mode (every mode but One Euro 2D works on the 3D direction; One Euro 2D has
+                // no bone output and leaves these empty); NIS for the Kalman modes.
                 if (a3 == null || !p.found || !a3.BoneHasOutput(b)) { line.Append(",,,,,"); continue; }
                 var d = a3.BoneOutput(b);
                 line.Append(','); Num(d.x, "0.000000"); line.Append(','); Num(d.y, "0.000000"); line.Append(','); Num(d.z, "0.000000");
                 line.Append(',');
-                if (PoseAvatar3D.Filter == BoneFilterMode.KalmanS2) Num((float)a3.BoneKalman(b).LastNis, "0.0000");
+                if (PoseAvatar3D.IsKalman(PoseAvatar3D.Filter)) Num((float)a3.BoneKalman(b).LastNis, "0.0000");
                 line.Append(',').Append(a3.BoneLive(b) ? '1' : '0');
             }
             writer.WriteLine(line.ToString());
@@ -288,7 +290,14 @@ namespace FamilyAdventure.Presentation
             var start = UiKit.Button(card, "Mulai sesi rekaman (\u00b1" + Mathf.CeilToInt(RecordingSession.ScriptTime / 60f + .5f) + " menit)", () => startSession(), true, 60);
             start.name = "StartRecording";
             UiKit.Anchor((RectTransform)start.transform, .08f, .4f, .92f, .5f);
-            var info = UiKit.Label(card, "", 18); UiKit.Anchor(info.rectTransform, .06f, .16f, .94f, .38f); info.alignment = TextAnchor.MiddleCenter;
+            RectTransform avgPanel = null;
+            var avg = UiKit.Button(card, "Atur Avg + Batas", () =>
+            {
+                if (avgPanel == null) avgPanel = AvgBoundaryPanel.Build(panel);
+                avgPanel.gameObject.SetActive(true); avgPanel.SetAsLastSibling();
+            }, false, 56); avg.name = "AvgSettings";
+            UiKit.Anchor((RectTransform)avg.transform, .08f, .28f, .92f, .38f);
+            var info = UiKit.Label(card, "", 18); UiKit.Anchor(info.rectTransform, .06f, .14f, .94f, .27f); info.alignment = TextAnchor.MiddleCenter;
             info.text = "Hanya angka titik tubuh yang disimpan, tanpa video.\n" + ResearchMode.FileCount() + " file di:\n" + ResearchMode.Folder;
             var close = UiKit.Button(card, "Tutup", () => panel.gameObject.SetActive(false), false, 60); close.name = "CloseResearch";
             UiKit.Anchor((RectTransform)close.transform, .3f, .03f, .7f, .13f);
@@ -296,6 +305,45 @@ namespace FamilyAdventure.Presentation
             return panel;
         }
         static string RecordName() => "Rekam saat main game: " + (ResearchMode.RecordGames ? "NYALA" : "mati");
+    }
+
+    // The Avg + Batas numbers, each with − and +. Changes apply at once and are saved on the device.
+    static class AvgBoundaryPanel
+    {
+        public static RectTransform Build(RectTransform parent)
+        {
+            var panel = UiKit.Panel("Avg settings", parent, new Color(.03f, .06f, .05f, .6f)); UiKit.Anchor(panel, 0, 0, 1, 1);
+            panel.GetComponent<Image>().raycastTarget = true;
+            var card = UiKit.Panel("Card", panel, UiKit.Paper, false); UiKit.Anchor(card, .26f, .08f, .74f, .92f);
+            var title = UiKit.Label(card, "Avg + Batas", 40); UiKit.Anchor(title.rectTransform, .05f, .88f, .95f, .97f); title.alignment = TextAnchor.MiddleCenter;
+            var inv = CultureInfo.InvariantCulture;
+            var rows = new System.Collections.Generic.List<Action>();
+            void Row(string name, float top, Func<string> show, Action<float> change, float step)
+            {
+                var label = UiKit.Label(card, "", 28); UiKit.Anchor(label.rectTransform, .25f, top - .1f, .75f, top); label.alignment = TextAnchor.MiddleCenter;
+                Action refresh = () => label.text = show();
+                rows.Add(refresh);
+                var minus = UiKit.Button(card, "\u2212", () => { change(-step); foreach (var r in rows) r(); }, false, 56); minus.name = name + "Down";
+                UiKit.Anchor((RectTransform)minus.transform, .06f, top - .1f, .23f, top);
+                var plus = UiKit.Button(card, "+", () => { change(step); foreach (var r in rows) r(); }, false, 56); plus.name = name + "Up";
+                UiKit.Anchor((RectTransform)plus.transform, .77f, top - .1f, .94f, top);
+            }
+            float W() => AvgBoundarySettings.WindowSeconds; float B() => AvgBoundarySettings.BoundaryDeg;
+            float H() => AvgBoundarySettings.HoldTime; float G() => AvgBoundarySettings.GlideTime;
+            Row("Window", .86f, () => "Jendela rata-rata: " + W().ToString("0.00", inv) + " s", d => AvgBoundarySettings.Set(W() + d, B(), H(), G()), .05f);
+            Row("Boundary", .74f, () => "Batas: " + B().ToString("0.0", inv) + "\u00b0", d => AvgBoundarySettings.Set(W(), B() + d * 10f, H(), G()), .05f);
+            Row("Hold", .62f, () => "Waktu tahan: " + H().ToString("0.00", inv) + " s", d => AvgBoundarySettings.Set(W(), B(), H() + d, G()), .05f);
+            Row("Glide", .50f, () => "Waktu meluncur: " + G().ToString("0.00", inv) + " s", d => AvgBoundarySettings.Set(W(), B(), H(), G() + d * .4f), .05f);
+            var help = UiKit.Label(card, "Jendela: rata-rata berapa detik terakhir. Batas: gerakan lebih kecil dari ini diabaikan.\n"
+                + "Tahan: berapa lama harus di luar batas sebelum bergerak. Meluncur: kecepatan pindah ke posisi baru.", 18);
+            UiKit.Anchor(help.rectTransform, .06f, .26f, .94f, .39f); help.alignment = TextAnchor.MiddleCenter;
+            var reset = UiKit.Button(card, "Kembali ke bawaan", () => { AvgBoundarySettings.ResetDefaults(); foreach (var r in rows) r(); }, false, 56); reset.name = "AvgDefaults";
+            UiKit.Anchor((RectTransform)reset.transform, .08f, .15f, .92f, .25f);
+            var close = UiKit.Button(card, "Tutup", () => panel.gameObject.SetActive(false), false, 60); close.name = "CloseAvg";
+            UiKit.Anchor((RectTransform)close.transform, .3f, .03f, .7f, .13f);
+            foreach (var r in rows) r();
+            return panel;
+        }
     }
 
     // Keeps the file count current whenever the panel is shown again.
