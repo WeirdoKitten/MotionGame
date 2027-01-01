@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using FamilyAdventure.Presentation;
 using NUnit.Framework;
 using UnityEngine;
@@ -73,7 +74,18 @@ namespace FamilyAdventure.PlayTests
             (LKnee - LHip).normalized, (LAnkle - LKnee).normalized, (RKnee - RHip).normalized, (RAnkle - RKnee).normalized,
         };
 
-        struct Mode { public string name; public BoneFilterMode filter; public bool calibrate; }
+        // avg = Avg + Batas settings {window s, boundary deg, hold s, glide s}; legacy = the first 100-frame version.
+        struct Mode { public string name; public BoneFilterMode filter; public bool calibrate; public float[] avg; public bool legacy; }
+
+        static readonly Mode[] AvgVersions =
+        {
+            new Mode { name = "Avg lama (100 frame)", filter = BoneFilterMode.AvgBoundary, avg = new[] { .25f, 4.6f, .15f, .08f }, legacy = true },
+            new Mode { name = "Avg sangat ringan", filter = BoneFilterMode.AvgBoundary, avg = new[] { .10f, 2f, .05f, .04f } },
+            new Mode { name = "Avg ringan", filter = BoneFilterMode.AvgBoundary, avg = new[] { .15f, 3f, .10f, .06f } },
+            new Mode { name = "Avg sedang (bawaan)", filter = BoneFilterMode.AvgBoundary, avg = new[] { .25f, 4.5f, .15f, .08f } },
+            new Mode { name = "Avg kuat", filter = BoneFilterMode.AvgBoundary, avg = new[] { .50f, 6f, .20f, .12f } },
+            new Mode { name = "Avg sangat kuat", filter = BoneFilterMode.AvgBoundary, avg = new[] { 1f, 8f, .30f, .20f } },
+        };
 
         static readonly Mode[] Modes =
         {
@@ -84,7 +96,6 @@ namespace FamilyAdventure.PlayTests
             new Mode { name = "Kalman S2 (kalibrasi)", filter = BoneFilterMode.KalmanS2, calibrate = true },
             new Mode { name = "Kalman S2 adaptif", filter = BoneFilterMode.KalmanSpeed, calibrate = true },
             new Mode { name = "Kalman S2 + Euro", filter = BoneFilterMode.KalmanEuro, calibrate = true },
-            new Mode { name = "Avg + Batas", filter = BoneFilterMode.AvgBoundary },
         };
 
         float t;
@@ -93,6 +104,8 @@ namespace FamilyAdventure.PlayTests
         void Prepare(Mode m, int seed)
         {
             PoseAvatar3D.Filter = m.filter;
+            AvgBoundarySettings.LegacyFrameWindow = m.legacy;
+            if (m.avg != null) AvgBoundarySettings.Set(m.avg[0], m.avg[1], m.avg[2], m.avg[3], persist: false);
             for (int b = 0; b < PoseAvatar3D.BoneCount; b++) avatar.Noise(b).SetPrior();
             avatar.ResetTracking();
             rng = new System.Random(seed);
@@ -221,25 +234,38 @@ namespace FamilyAdventure.PlayTests
                 Fill(0f, 0f);
                 for (int f = 0; f < 120; f++) { if (f % FramesPerSample == 0) t += .08f; avatar.ApplyPose(pose, t, Dt); }
                 rows.Add($"aspect {aspect:0.000}; bias 2D lengan bawah bersih {Vector3.Angle(avatar.DrawnLimbDirection(PoseAvatar3D.BoneLForearm), Fore(0f)):0.0} deg");
-                rows.Add("Mode                  | DIAM: RMS keluaran / tergambar (deg) | getar keluaran / tergambar (deg/s) | LOMPAT 20deg t50/t90 keluaran -> tergambar (s) | LOMPAT 70deg t90 keluaran -> tergambar (s) | PUTAR 90deg/s lag keluaran / tergambar (s)");
+                string header = "Mode                  | DIAM: RMS keluaran / tergambar (deg) | getar keluaran / tergambar (deg/s) | LOMPAT 20deg t50/t90 keluaran -> tergambar (s) | LOMPAT 70deg t90 keluaran -> tergambar (s) | PUTAR 90deg/s lag keluaran / tergambar (s)";
                 rows.Add("(keluaran = boneOut, 8 tulang tungkai; tergambar = titik kerangka lengan; -1 = tidak ada keluaran / tidak sampai)");
-                foreach (var m in Modes)
+                var all = new List<Mode>(Modes); all.AddRange(AvgVersions);
+                foreach (float cap in new[] { 0f, .125f, .075f })
                 {
-                    Still(m, out float ro, out float so, out float rd, out float sd);
-                    Step(m, 20f, out float a50, out float a90, out float b50, out float b90);
-                    Step(m, 70f, out _, out float c90, out _, out float d90);
-                    Ramp(m, 90f, out float lo, out float ld);
-                    rms[m.name] = rd;
-                    rows.Add($"{m.name,-21} | {ro,5:0.00} / {rd,5:0.00} | {so,6:0.0} / {sd,6:0.0} | {a50:0.000}/{a90:0.000} -> {b50:0.000}/{b90:0.000} | {c90:0.000} -> {d90:0.000} | {lo:0.000} / {ld:0.000}");
-                    yield return null;
+                    PoseAvatar3D.LagCapSeconds = cap;
+                    rows.Add("");
+                    rows.Add(cap <= 0f ? "== TANPA BATAS LAG ==" : $"== LAG DIBATASI {cap * 1000f:0} ms (di belakang sampel pose terbaru, + 1 sigma noise) ==");
+                    rows.Add(header);
+                    foreach (var m in all)
+                    {
+                        // Raw has no lag to cap; One Euro 2D has no 3D bones, so the cap does not apply to it.
+                        if (cap > 0f && (m.filter == BoneFilterMode.Raw || m.filter == BoneFilterMode.OneEuro2D)) continue;
+                        Still(m, out float ro, out float so, out float rd, out float sd);
+                        Step(m, 20f, out float a50, out float a90, out float b50, out float b90);
+                        Step(m, 70f, out _, out float c90, out _, out float d90);
+                        Ramp(m, 90f, out float lo, out float ld);
+                        if (cap <= 0f) rms[m.name] = rd;
+                        rows.Add($"{m.name,-21} | {ro,5:0.00} / {rd,5:0.00} | {so,6:0.0} / {sd,6:0.0} | {a50:0.000}/{a90:0.000} -> {b50:0.000}/{b90:0.000} | {c90:0.000} -> {d90:0.000} | {lo:0.000} / {ld:0.000}");
+                        yield return null;
+                    }
                 }
+                PoseAvatar3D.LagCapSeconds = 0f;
                 Debug.Log("Bone filter comparison (8 limb bones, 5 seeds, 12.5 Hz poses drawn at 60 FPS):\n" + string.Join("\n", rows));
-                foreach (var m in Modes)
+                File.WriteAllText(Path.Combine(Application.temporaryCachePath, "bone_filter_comparison.txt"), string.Join("\n", rows));
+                foreach (var m in all)
                     if (m.filter != BoneFilterMode.Raw)
                         Assert.That(rms[m.name], Is.LessThan(rms["Tanpa filter"]), $"{m.name} is quieter than raw (drawn arms)\n" + string.Join("\n", rows));
             }
             finally
             {
+                PoseAvatar3D.LagCapSeconds = 0f;
                 AvgBoundarySettings.Reload();
                 PoseAvatar3D.Filter = previous;
                 Object.Destroy(canvasGo);

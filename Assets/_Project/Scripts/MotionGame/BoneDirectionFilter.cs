@@ -316,6 +316,9 @@ namespace FamilyAdventure.Presentation
         static bool loaded;
         static float window, boundary, hold, glide;
         public static int Version { get; private set; } = 1;
+        // The first version (for the comparison test only, not saved): 100 render frames, every frame pushed.
+        static bool legacy;
+        public static bool LegacyFrameWindow { get => legacy; set { if (legacy != value) { legacy = value; Version++; } } }
 
         static void Load()
         {
@@ -346,7 +349,7 @@ namespace FamilyAdventure.Presentation
             PlayerPrefs.Save();
         }
         // Drops values set with persist false and reads the saved ones again.
-        public static void Reload() { loaded = false; Version++; }
+        public static void Reload() { loaded = false; legacy = false; Version++; }
         public static void ResetDefaults(bool persist = true) => Set(DefaultWindowSeconds, DefaultBoundaryDeg, DefaultHoldTime, DefaultGlideTime, persist);
         public static string Describe(System.Globalization.CultureInfo c) =>
             "window_s=" + WindowSeconds.ToString("0.###", c) + "; boundary_deg=" + BoundaryDeg.ToString("0.###", c)

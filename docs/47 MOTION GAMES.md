@@ -161,6 +161,12 @@ Spesifikasi sumber: `docs/motion/` (GDD Star Catch, Follow the Line, Avoid the R
       0,25 s, batas 4,5° (badan/kepala ×0,875), tahan 0,15 s, meluncur 0,08 s, zona mati 30% batas, lepas paksa 3×
       batas. Bisa diubah di Mode Peneliti → **Atur Avg + Batas** (tersimpan di HP, `AvgBoundarySettings`); nilainya
       ditulis ke CSV (`# avg_boundary: ...`).
+    - *Batas lag* (`PoseAvatar3D.LagCapSeconds`, 0 = mati, untuk pengujian): arah tulang hasil filter tidak boleh
+      lebih jauh dari arah mentah terbaru daripada arah mentah L detik sebelumnya, ditambah 1σ noise tulang itu
+      (supaya noise saja tidak memicunya). Berlaku ke keluaran dan tampilan; keadaan filter tidak diubah. Lag diukur
+      di belakang sampel pose terbaru; jeda sampling 12,5 Hz sendiri (±0,05 s) ada di luar batas ini. Test
+      perbandingan mengukur semua mode tanpa batas, dibatasi 125 ms, dan dibatasi 75 ms, plus enam versi kekuatan
+      Avg + Batas (termasuk versi lama 100 frame).
     - *One Euro 2D* (`OneEuro2D`): jalur asli sebelum arah tulang 3D. Tungkai digambar dari titik sendi layar yang
       di-One-Euro, ditambah tebakan kedalaman. Tidak ada keluaran arah tulang, jadi kolom tulang di CSV kosong.
     - *Tanpa filter* (`BoneFilterMode.Raw`): arah 12 tulang langsung dari world landmarks tiap sampel, tanpa filter
