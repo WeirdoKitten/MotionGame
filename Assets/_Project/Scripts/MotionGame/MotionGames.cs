@@ -152,16 +152,22 @@ namespace FamilyAdventure.Presentation
                 : current == PoseModelKind.BlazePoseFull ? PoseModelKind.BlazePoseHeavy
                 : current == PoseModelKind.BlazePoseHeavy ? PoseModelKind.MoveNet : PoseModelKind.BlazePose;
         }
-        // Kalman S2 -> Avg + Batas -> One Euro -> no filter -> Kalman S2.
+        // Kalman S2 -> Kalman adaptive -> Kalman + One Euro -> One Euro -> One Euro 2D -> Avg + Batas -> no filter -> Kalman S2.
+        static readonly BoneFilterMode[] FilterCycle =
+        {
+            BoneFilterMode.KalmanS2, BoneFilterMode.KalmanSpeed, BoneFilterMode.KalmanEuro, BoneFilterMode.OneEuro,
+            BoneFilterMode.OneEuro2D, BoneFilterMode.AvgBoundary, BoneFilterMode.Raw,
+        };
         public static void CycleFilter() =>
-            PoseAvatar3D.Filter = PoseAvatar3D.Filter == BoneFilterMode.KalmanS2 ? BoneFilterMode.AvgBoundary
-                : PoseAvatar3D.Filter == BoneFilterMode.AvgBoundary ? BoneFilterMode.OneEuro
-                : PoseAvatar3D.Filter == BoneFilterMode.OneEuro ? BoneFilterMode.Raw : BoneFilterMode.KalmanS2;
+            PoseAvatar3D.Filter = FilterCycle[(System.Array.IndexOf(FilterCycle, PoseAvatar3D.Filter) + 1) % FilterCycle.Length];
         public static string FilterName(BoneFilterMode mode) => mode switch
         {
             BoneFilterMode.KalmanS2 => "Filter: Kalman S\u00b2",
             BoneFilterMode.AvgBoundary => "Filter: Avg + Batas",
             BoneFilterMode.OneEuro => "Filter: One Euro",
+            BoneFilterMode.OneEuro2D => "Filter: One Euro 2D",
+            BoneFilterMode.KalmanEuro => "Filter: Kalman S\u00b2 + Euro",
+            BoneFilterMode.KalmanSpeed => "Filter: Kalman S\u00b2 adaptif",
             _ => "Filter: Tanpa filter",
         };
         // Shows a filter name on a label. The font's own superscript two is tiny (it read as an apostrophe), so it is

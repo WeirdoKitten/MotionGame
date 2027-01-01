@@ -129,7 +129,8 @@ Spesifikasi sumber: `docs/motion/` (GDD Star Catch, Follow the Line, Avoid the R
     kalibrasi diam (maks. 20°) dianggap pose istirahat dan dikoreksi. Batas kartun: condong 35°, putar badan 70°,
     kepala 40° dari badan. Posisi akar (pinggul di layar) tetap dari titik 2D + One Euro karena itu translasi.
   - **Semua mode filter memakai arah tulang 3D yang sama** (world landmarks); bedanya hanya filternya: Kalman S²,
-    One Euro pada arah 3D (per komponen lalu dinormalkan, min cutoff 1,2, beta 0,5), atau Tanpa filter (mentah).
+    One Euro pada arah 3D (per komponen lalu dinormalkan, min cutoff 1,2, beta 0,5), gabungan keduanya, Avg + Batas,
+    atau Tanpa filter (mentah). Pengecualian: One Euro 2D (jalur layar lama, untuk pembanding).
     Jadi perbandingan E3 adil: data sama, filter beda. CSV merekam keluaran filter mode aktif (`dx,dy,dz`); kolom
     `nis` hanya terisi di mode Kalman. MoveNet (tanpa world landmarks) tetap memakai jalur 2D.
   - **Jarak / ukuran badan 3D-aware**: ukuran badan di layar (= jarak ke kamera) dibagi bagian tulang yang sejajar
@@ -145,11 +146,23 @@ Spesifikasi sumber: `docs/motion/` (GDD Star Catch, Follow the Line, Avoid the R
     dengan gating lunak χ² 9,21 (R diperbesar NIS/9,21, bukan dibuang), Q adaptif dari NIS rata-rata
     (0,3 saat diam sampai 200× saat bergerak) dan bentuk Joseph. Sebelum kalibrasi dipakai prior σxy 8 mm, σz 20 mm. Hasil kalibrasi
     dicetak ke Console (`[BoneFilter] ...`, σ per sumbu dan rasio eigen). Tanpa world landmarks (MoveNet) atau
-    di mode One Euro, rig kembali ke jalur layar 2D. Nilai Q dan gate disetel lewat simulasi sintetis, belum
+    di mode One Euro 2D, rig kembali ke jalur layar 2D. Nilai Q dan gate disetel lewat simulasi sintetis, belum
     dengan rekaman nyata.
-    Tombol Filter: **Kalman S²** → **One Euro** (jalur layar 2D lama) → **Tanpa filter** (`BoneFilterMode.Raw`: arah 12
-    tulang langsung dari world landmarks tiap sampel, tanpa Kalman dan tanpa penghalusan tampilan; posisi akar tetap
-    One Euro). Mode tanpa filter untuk demo dan melihat noise dengan mata; angka eksperimen tetap lewat replay CSV.
+    Tombol Filter (urutan): **Kalman S²** → **Kalman S² adaptif** → **Kalman S² + Euro** → **One Euro** →
+    **One Euro 2D** → **Avg + Batas** → **Tanpa filter**.
+    - *Kalman S² adaptif* (`KalmanSpeed`): Q dasar 10× lebih kecil (0,03, lebih halus saat diam), dinaikkan oleh
+      yang terbesar dari skala NIS dan 1 + (kecepatan / 0,5 rad/s)², dengan kecepatan = perkiraan kecepatan sudut
+      filter sendiri (maks 2000×). NIS hanya melonjak di awal gerakan; kecepatan tetap tinggi selama tulang bergerak.
+    - *Kalman S² + Euro* (`KalmanEuro`): keluaran Kalman S² dihaluskan lagi dengan One Euro per komponen
+      (min cutoff 0,8, beta 2): lebih halus saat diam, cepat terbuka saat bergerak.
+    - *One Euro 2D* (`OneEuro2D`): jalur asli sebelum arah tulang 3D. Tungkai digambar dari titik sendi layar yang
+      di-One-Euro, ditambah tebakan kedalaman. Tidak ada keluaran arah tulang, jadi kolom tulang di CSV kosong.
+    - *Tanpa filter* (`BoneFilterMode.Raw`): arah 12 tulang langsung dari world landmarks tiap sampel, tanpa filter
+      dan tanpa penghalusan tampilan; posisi akar tetap One Euro. Untuk demo dan melihat noise dengan mata.
+    Kolom `nis` di CSV terisi untuk ketiga mode Kalman.
+    Test `BoneFilters_JitterAndLatencyTable` membandingkan semua mode pada input sintetis yang sama (diam dengan
+    noise, lompat 20°/70°, putar 90°/detik), di keluaran filter dan di lengan yang tergambar. Angka eksperimen
+    sebenarnya tetap lewat replay CSV.
   - MoveNet Lightning (Google, dari `Xenova/movenet-singlepose-lightning`, Apache-2.0): `movenet_lightning.onnx`
     (9,4 MB), input int 192x192. 17 titik; dipakai pergelangan tangan dan mata kaki.
 - `PoseTracker`: gambar kamera disiapkan di CPU (affine + bilinear), model dijalankan di backend CPU tiap 0,08 dtk.

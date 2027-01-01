@@ -7,7 +7,10 @@ namespace FamilyAdventure.Presentation
     // Raw = no filter: each bone points exactly where the latest world landmarks say (for demos and eyeballing noise).
     // AvgBoundary = rolling N-tick average + deadzone + per-joint boundary (position & time) + smooth glide animation.
     // New values go at the end so stored enum values keep their meaning.
-    public enum BoneFilterMode { OneEuro, KalmanS2, Raw, AvgBoundary }
+    // OneEuro: One Euro on the 3D bone direction. OneEuro2D: the original path before 3D bones (One Euro on the 2D
+    // screen joints, limbs drawn from them with depth guesses; no bone output). KalmanEuro: Kalman S² followed by One
+    // Euro (cascade). KalmanSpeed: Kalman S² whose process noise also follows the bone's estimated angular speed.
+    public enum BoneFilterMode { OneEuro, KalmanS2, Raw, AvgBoundary, OneEuro2D, KalmanEuro, KalmanSpeed }
 
     // K1 + K2: noise of one bone. SigmaDelta is the 3x3 covariance (m^2) of the bone vector
     // delta = child - parent, which already equals Sa + Sb - Sab - Sba (cross-covariance included).

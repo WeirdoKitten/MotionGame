@@ -125,12 +125,13 @@ namespace FamilyAdventure.Presentation
             }
             for (int b = 0; b < PoseAvatar3D.BoneCount; b++)
             {
-                // Filter output of the active mode (Kalman S², Avg + Batas, One Euro or raw, all on the 3D direction); NIS only for Kalman.
+                // Filter output of the active mode (every mode but One Euro 2D works on the 3D direction; One Euro 2D has
+                // no bone output and leaves these empty); NIS for the Kalman modes.
                 if (a3 == null || !p.found || !a3.BoneHasOutput(b)) { line.Append(",,,,,"); continue; }
                 var d = a3.BoneOutput(b);
                 line.Append(','); Num(d.x, "0.000000"); line.Append(','); Num(d.y, "0.000000"); line.Append(','); Num(d.z, "0.000000");
                 line.Append(',');
-                if (PoseAvatar3D.Filter == BoneFilterMode.KalmanS2) Num((float)a3.BoneKalman(b).LastNis, "0.0000");
+                if (PoseAvatar3D.IsKalman(PoseAvatar3D.Filter)) Num((float)a3.BoneKalman(b).LastNis, "0.0000");
                 line.Append(',').Append(a3.BoneLive(b) ? '1' : '0');
             }
             writer.WriteLine(line.ToString());
