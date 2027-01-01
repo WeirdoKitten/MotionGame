@@ -160,16 +160,22 @@ def _ratio(r, gamma):
     return 1.0 if gamma == 0 else r if gamma == 1 else r ** gamma
 
 
+def _threshold(mean, s, lam):
+    """mean (s/mean) ** lam with the C# shortcuts (0 -> mean, 1 -> s)."""
+    return mean if lam == 0 else s if lam == 1 else mean * (s / mean) ** lam
+
+
 class SphereOneEuro:
-    """DirectionalOneEuro. mode: 'tangent' (k forced to 0, uniform), 'uniform', 'directional' or 'soft' (gamma, speed
-    threshold from sigma_mean): f_i = fmin (s_mean/s_i)^gamma + beta max(0, |w_i| - k s_thr/dt)."""
+    """DirectionalOneEuro. mode: 'tangent' (k forced to 0, uniform), 'uniform', 'directional', 'soft' (gamma, speed
+    threshold from sigma_mean) or 'threshold' (gamma and lambda): f_i = fmin (s_mean/s_i)^gamma
+    + beta max(0, |w_i| - k s_thr,i/dt), s_thr,i = s_mean (s_i/s_mean)^lambda."""
 
     DERIVATIVE_CUTOFF = 1.0
 
-    def __init__(self, fmin, beta, k, mode, gamma=0.0):
+    def __init__(self, fmin, beta, k, mode, gamma=0.0, lam=0.0):
         self.fmin, self.beta, self.k, self.mode = fmin, beta, (0.0 if mode == "tangent" else k), mode
-        self.gamma = {"directional": 1.0, "soft": gamma}.get(mode, 0.0)
-        self.mean_threshold = mode != "directional"
+        self.gamma = {"directional": 1.0, "soft": gamma, "threshold": gamma}.get(mode, 0.0)
+        self.lam = {"directional": 1.0, "threshold": lam}.get(mode, 0.0)
         self.initialized = False
         self.d = np.array([0.0, -1.0, 0.0])
         self.e1 = np.array([1.0, 0.0, 0.0])
@@ -202,7 +208,7 @@ class SphereOneEuro:
         l1, l2, c, s = eigen2(r11, r12, r22)
         mean = max(math.sqrt(0.5 * (l1 + l2)), 1e-6)
         s1, s2 = max(math.sqrt(l1), 1e-6), max(math.sqrt(l2), 1e-6)
-        t1, t2 = (mean, mean) if self.mean_threshold else (s1, s2)
+        t1, t2 = _threshold(mean, s1, self.lam), _threshold(mean, s2, self.lam)
         g1, g2 = _ratio(mean / s1, self.gamma), _ratio(mean / s2, self.gamma)
         ad = self.alpha(self.DERIVATIVE_CUTOFF, dt)
         self.w1 += ad * (n1 / dt - self.w1)
@@ -235,22 +241,24 @@ class SphereOneEuro:
         return self.d.copy()
 
 
-FAMILIES = ("mentah", "asli", "singgung", "seragam", "berarah", "lunak")
-SPHERE_FAMILIES = ("singgung", "seragam", "berarah", "lunak")
+FAMILIES = ("mentah", "asli", "singgung", "seragam", "berarah", "lunak", "ambang")
+SPHERE_FAMILIES = ("singgung", "seragam", "berarah", "lunak", "ambang")
 
 
-def make_filter(family, fmin=0.0, beta=0.0, k=1.0, gamma=0.5):
+def make_filter(family, fmin=0.0, beta=0.0, k=1.0, gamma=0.5, lam=0.5):
+    """gamma: lunak's base split (ambang runs with gamma 0 here; replay(base_gamma=...) sets it). lam: ambang's threshold."""
     if family == "asli":
         return OriginalOneEuro3D(fmin, beta)
     if family in SPHERE_FAMILIES:
-        mode = {"singgung": "tangent", "seragam": "uniform", "berarah": "directional", "lunak": "soft"}[family]
-        return SphereOneEuro(fmin, beta, k, mode, gamma)
+        mode = {"singgung": "tangent", "seragam": "uniform", "berarah": "directional", "lunak": "soft",
+                "ambang": "threshold"}[family]
+        return SphereOneEuro(fmin, beta, k, mode, gamma if family == "lunak" else 0.0, lam)
     if family == "mentah":
         return None
     raise ValueError(family)
 
 
-def replay(family, fmin, beta, k, times, vectors, noise, world=None, gamma=0.5):
+def replay(family, fmin, beta, k, times, vectors, noise, world=None, gamma=0.5, lam=0.5, base_gamma=None):
     """Runs one filter over one bone, the way PoseAvatar3D.UpdateBones does.
 
     times: pose times (s) of the rows where the model found the body, in order. vectors: the bone vector (3,) for
@@ -259,7 +267,9 @@ def replay(family, fmin, beta, k, times, vectors, noise, world=None, gamma=0.5):
     caller (the app keeps the last pose then). Returns an (n, 3) array of filtered directions (NaN where the bone was
     not seen)."""
     out = np.full((len(times), 3), np.nan)
-    flt = make_filter(family, fmin, beta, k, gamma)
+    flt = make_filter(family, fmin, beta, k, gamma, lam)
+    if base_gamma is not None:
+        flt.gamma = base_gamma
     seen = False
     unseen_age = 0.0
     last_time = None
@@ -351,14 +361,14 @@ class GridOriginalOneEuro3D:
 
 
 class GridSphereOneEuro:
-    """SphereOneEuro for settings (fmin[i], beta[i], k[i], gamma[i], mean_threshold[i])."""
+    """SphereOneEuro for settings (fmin[i], beta[i], k[i], gamma[i], lam[i])."""
 
-    def __init__(self, fmin, beta, k, gamma, mean_threshold):
+    def __init__(self, fmin, beta, k, gamma, lam):
         self.fmin = np.asarray(fmin, dtype=float)
         self.beta = np.asarray(beta, dtype=float)
         self.k = np.asarray(k, dtype=float)
         self.gamma = np.asarray(gamma, dtype=float)
-        self.mean_threshold = np.asarray(mean_threshold, dtype=bool)
+        self.lam = np.asarray(lam, dtype=float)
         g = len(self.fmin)
         self.d = np.zeros((g, 3)); self.e1 = np.zeros((g, 3)); self.e2 = np.zeros((g, 3))
         self.w1 = np.zeros(g); self.w2 = np.zeros(g)
@@ -401,7 +411,9 @@ class GridSphereOneEuro:
         nn = np.hypot(c, sn); c = c / nn; sn = sn / nn
         smean = np.maximum(np.sqrt(0.5 * (lam1 + lam2)), 1e-6)
         s1 = np.maximum(np.sqrt(lam1), 1e-6); s2 = np.maximum(np.sqrt(lam2), 1e-6)
-        t1 = np.where(self.mean_threshold, smean, s1); t2 = np.where(self.mean_threshold, smean, s2)
+        lam = self.lam
+        t1 = np.where(lam == 0, smean, np.where(lam == 1, s1, smean * (s1 / smean) ** lam))
+        t2 = np.where(lam == 0, smean, np.where(lam == 1, s2, smean * (s2 / smean) ** lam))
         g = self.gamma
         g1 = np.where(g == 0, 1.0, np.where(g == 1, smean / s1, (smean / s1) ** g))
         g2 = np.where(g == 0, 1.0, np.where(g == 1, smean / s2, (smean / s2) ** g))
@@ -436,11 +448,21 @@ class GridSphereOneEuro:
 
 
 def sphere_gamma(family, setting):
-    """gamma of a tangent-plane family: 1 for berarah, the setting's 4th number (default 0.5) for lunak, else 0."""
+    """Base-split gamma of a tangent-plane family: 1 for berarah, the setting's 4th number for lunak and ambang
+    (default 0.5 for lunak, 0 for ambang), else 0. Settings are (fmin, beta, k[, gamma[, lambda]])."""
     if family == "berarah":
         return 1.0
-    if family == "lunak":
-        return setting[3] if len(setting) > 3 else 0.5
+    if family in ("lunak", "ambang"):
+        return setting[3] if len(setting) > 3 else (0.5 if family == "lunak" else 0.0)
+    return 0.0
+
+
+def sphere_lambda(family, setting):
+    """Speed-threshold lambda: 1 for berarah, the setting's 5th number (default 0.5) for ambang, else 0."""
+    if family == "berarah":
+        return 1.0
+    if family == "ambang":
+        return setting[4] if len(setting) > 4 else 0.5
     return 0.0
 
 
@@ -453,8 +475,8 @@ def replay_grid(family, settings, times, vectors, noise, world=None):
     if family == "asli":
         flt = GridOriginalOneEuro3D(fmin, beta)
     elif family in SPHERE_FAMILIES:
-        gam = [sphere_gamma(family, st) for st in settings]
-        flt = GridSphereOneEuro(fmin, beta, [0.0 if family == "singgung" else x for x in k], gam, [family != "berarah"] * g)
+        flt = GridSphereOneEuro(fmin, beta, [0.0 if family == "singgung" else x for x in k],
+                                [sphere_gamma(family, st) for st in settings], [sphere_lambda(family, st) for st in settings])
     elif family == "mentah":
         flt = None
     else:
@@ -498,7 +520,7 @@ def replay_grid(family, settings, times, vectors, noise, world=None):
 
 def replay_sphere_multi(settings, times, vectors, sources, world=None):
     """All tangent-plane One Euro settings of one bone in a single pass. settings: list of
-    (fmin, beta, k, gamma, mean_threshold, source) where source indexes `sources`, each a BoneNoise or a per-row list.
+    (fmin, beta, k, gamma, lambda, source) where source indexes `sources`, each a BoneNoise or a per-row list.
     Same result as replay_grid per family (tested). Returns (len(settings), n, 3)."""
     g = len(settings)
     out = np.full((g, len(times), 3), np.nan)

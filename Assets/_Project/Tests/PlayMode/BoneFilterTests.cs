@@ -715,6 +715,34 @@ namespace FamilyAdventure.PlayTests
             }
         }
 
+        // Soft threshold: lambda 0 / 1 give the mean / per-axis threshold exactly; lambda 0.5 sits between them, so a
+        // rate along the shaky axis that clears the mean threshold but not the per-axis one opens the cutoff partly.
+        [Test] public void SoftThreshold_SpansMeanToPerAxisThreshold()
+        {
+            var noise = PlaneNoise(2.29f, .92f);
+            var rng = new System.Random(9);
+            float N() => (float)(rng.NextDouble() - .5) * .08f;
+            var a = new DirectionalOneEuro(); var b = new DirectionalOneEuro(); var c = new DirectionalOneEuro(); var d = new DirectionalOneEuro();
+            foreach (var f in new[] { a, b, c, d }) f.Reset(Vector3.right);
+            for (int i = 0; i < 150; i++)
+            {
+                Vector3 z = (Quaternion.AngleAxis(40f * Mathf.Sin(i * .07f), Vector3.up) * Vector3.right + new Vector3(N(), N(), N())).normalized;
+                a.Update(z, .08, noise, .25f, .4, 8, 1, 0, true); b.Update(z, .08, noise, .25f, .4, 8, 1, 0, 0, 0);
+                c.Update(z, .08, noise, .25f, .4, 8, 1, 1, false); d.Update(z, .08, noise, .25f, .4, 8, 1, 1, 1, 0);
+                Assert.That(b.D, Is.EqualTo(a.D), "lambda 0, sample " + i);
+                Assert.That(d.D, Is.EqualTo(c.D), "lambda 1, sample " + i);
+            }
+            // Constant rate along z (the shaky axis): 1.6 deg per 0.08 s step, i.e. 0.35 rad/s.
+            double Cut(double lambda)
+            {
+                var f = new DirectionalOneEuro(); f.Reset(Vector3.right);
+                for (int i = 1; i <= 30; i++) f.Update(Quaternion.AngleAxis(i * 1.6f, Vector3.up) * Vector3.right, .08, noise, .25f, .2, 2, 1, 0, lambda, 0);
+                return f.Cutoff1;
+            }
+            double mean = Cut(0), half = Cut(.5), axis = Cut(1);
+            Assert.That(mean, Is.GreaterThan(half)); Assert.That(half, Is.GreaterThan(axis));
+        }
+
         // A fast move opens the cutoff (beta term), and a held target is reached.
         [Test] public void DirectionalOneEuro_FollowsAFastMoveAndSettles()
         {
@@ -728,7 +756,8 @@ namespace FamilyAdventure.PlayTests
         }
 
         // Reference outputs for the Python replay (analysis/test_motionfilters.py): a fixed noisy swing fed to every
-        // One Euro variant with two settings. Written to <temporaryCachePath>/filter_reference.csv; the copy in
+        // One Euro variant with two settings (column g: gamma for lunak, lambda for ambang). Written to
+        // <temporaryCachePath>/filter_reference.csv; the copy in
         // analysis/fixtures must match it (regenerate and copy after changing a filter).
         [Test] public void ReplayReference_WritesFilterOutputsForPython()
         {
@@ -754,7 +783,7 @@ namespace FamilyAdventure.PlayTests
               .Append(" L ").Append(noise.Length.ToString("R", inv)).Append('\n');
             sb.Append("family,fmin,beta,k,g,i,t,dt,zx,zy,zz,ox,oy,oz\n");
             foreach (var (family, fmin, beta, k, g) in new[] { ("asli", .8f, 2f, 0f, 0f), ("asli", .1f, 8f, 0f, 0f), ("singgung", .4f, 4f, 0f, 0f), ("seragam", .4f, 8f, 1f, 0f),
-                ("seragam", 1.6f, 1f, .5f, 0f), ("berarah", .4f, 8f, 1f, 1f), ("berarah", .2f, 16f, 2f, 1f), ("lunak", .4f, 8f, 1f, .5f), ("lunak", .2f, 4f, 1f, .75f) })
+                ("seragam", 1.6f, 1f, .5f, 0f), ("berarah", .4f, 8f, 1f, 1f), ("berarah", .2f, 16f, 2f, 1f), ("lunak", .4f, 8f, 1f, .5f), ("lunak", .2f, 4f, 1f, .75f), ("ambang", .4f, 8f, 1f, .5f), ("ambang", .2f, 16f, 1f, .25f) })
             {
                 var euro = new[] { new OneEuroFilter(fmin, beta, 1f), new OneEuroFilter(fmin, beta, 1f), new OneEuroFilter(fmin, beta, 1f) };
                 var sphere = new DirectionalOneEuro();
@@ -772,6 +801,7 @@ namespace FamilyAdventure.PlayTests
                     {
                         if (i == 0) sphere.Reset(z);
                         else if (family == "lunak") sphere.Update(z, dts[i], noise, noise.Length, fmin, beta, k, g, true);
+                        else if (family == "ambang") sphere.Update(z, dts[i], noise, noise.Length, fmin, beta, k, 0, g, 0);
                         else sphere.Update(z, dts[i], noise, noise.Length, fmin, beta, family == "singgung" ? 0 : k, family == "berarah");
                         o = sphere.D;
                     }

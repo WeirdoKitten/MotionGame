@@ -29,7 +29,7 @@ namespace FamilyAdventure.PlayTests
         static readonly float[] Fmins = { .01f, .02f, .05f, .1f, .2f, .4f, .8f, 1.6f, 3.2f };
         static readonly float[] Betas = { .25f, .5f, 1f, 2f, 4f, 8f, 16f };
 
-        enum Family { Raw, Original, Tangent, Uniform, Directional, Soft }
+        enum Family { Raw, Original, Tangent, Uniform, Directional, Soft, SoftThreshold }
         static string Name(Family f, float k) => f switch
         {
             Family.Raw => "Mentah",
@@ -44,13 +44,13 @@ namespace FamilyAdventure.PlayTests
         // One filter setting, fed one direction sample at a time.
         sealed class Filter
         {
-            readonly Family family; readonly float fmin, beta, k, g; readonly BoneNoise noise;
+            readonly Family family; readonly float fmin, beta, k, g, lam; readonly BoneNoise noise;
             readonly OneEuroFilter[] euro = new OneEuroFilter[3];
             readonly DirectionalOneEuro sphere = new DirectionalOneEuro();
             bool started; float t;
-            public Filter(Family family, float fmin, float beta, float k, BoneNoise noise, float g = 0)
+            public Filter(Family family, float fmin, float beta, float k, BoneNoise noise, float g = 0, float lam = 0)
             {
-                this.family = family; this.fmin = fmin; this.beta = beta; this.k = k; this.g = g; this.noise = noise;
+                this.family = family; this.fmin = fmin; this.beta = beta; this.k = k; this.g = g; this.lam = lam; this.noise = noise;
                 for (int c = 0; c < 3; c++) euro[c] = new OneEuroFilter(fmin, beta, 1f);
             }
             public Vector3 Step(Vector3 z)
@@ -64,7 +64,8 @@ namespace FamilyAdventure.PlayTests
                         return f.sqrMagnitude > 1e-6f ? f.normalized : z;
                     default:
                         if (!started) { sphere.Reset(z); started = true; return sphere.D; }
-                        if (family == Family.Soft) sphere.Update(z, Dt, noise, noise.Length, fmin, beta, k, g, true);
+                        if (family == Family.SoftThreshold) sphere.Update(z, Dt, noise, noise.Length, fmin, beta, k, g, lam, 0);
+                        else if (family == Family.Soft) sphere.Update(z, Dt, noise, noise.Length, fmin, beta, k, g, true);
                         else sphere.Update(z, Dt, noise, noise.Length, fmin, beta, family == Family.Tangent ? 0 : k, family == Family.Directional);
                         return sphere.D;
                 }
@@ -111,13 +112,13 @@ namespace FamilyAdventure.PlayTests
         }
 
         // RMS angle to the true still direction over 10 s after 2 s to settle.
-        float Still(Scenario s, Family f, float fmin, float beta, float k, float g = 0)
+        float Still(Scenario s, Family f, float fmin, float beta, float k, float g = 0, float lam = 0)
         {
             double sq = 0; int n = 0; Vector3 truth = Base(s.orientation);
             for (int seed = 1; seed <= Seeds; seed++)
             {
                 rng = new System.Random(seed * 7919 + s.orientation * 31 + (int)(s.rho * 10));
-                var filter = new Filter(f, fmin, beta, k, Calibrate(s.rho), g);
+                var filter = new Filter(f, fmin, beta, k, Calibrate(s.rho), g, lam);
                 for (int i = 0; i < 150; i++)
                 {
                     Vector3 o = filter.Step(Noisy(truth, s.rho).normalized);
@@ -149,7 +150,7 @@ namespace FamilyAdventure.PlayTests
         }
 
         // Swing: added lag (s) of the filter behind the true swing and the amplitude shown (share of the true one).
-        void Swing(Scenario s, Family f, float fmin, float beta, float k, float g, float amp, float freq, int cycles, bool vertical, out float lag, out float gain)
+        void Swing(Scenario s, Family f, float fmin, float beta, float k, float g, float lam, float amp, float freq, int cycles, bool vertical, out float lag, out float gain)
         {
             float w = 2 * Mathf.PI * freq;
             int settle = Mathf.RoundToInt(1f / freq / Dt), total = settle + Mathf.RoundToInt(cycles / freq / Dt);
@@ -159,7 +160,7 @@ namespace FamilyAdventure.PlayTests
             for (int seed = 1; seed <= Seeds; seed++)
             {
                 rng = new System.Random(seed * 104729 + s.orientation * 17 + (vertical ? 3 : 5) + (int)(freq * 100) + (int)(s.rho * 10));
-                var filter = new Filter(f, fmin, beta, k, Calibrate(s.rho), g);
+                var filter = new Filter(f, fmin, beta, k, Calibrate(s.rho), g, lam);
                 var truth = new List<float>(); var shown = new List<float>();
                 for (int i = 0; i < total; i++)
                 {
@@ -178,16 +179,16 @@ namespace FamilyAdventure.PlayTests
 
         struct Result
         {
-            public Family family; public float fmin, beta, k, g, jitter, lagUp, lagSide, lagSlow, gainUp, gainSide;
+            public Family family; public float fmin, beta, k, g, lam, jitter, lagUp, lagSide, lagSlow, gainUp, gainSide;
             public float Lag => Mathf.Max(lagUp, Mathf.Max(lagSide, lagSlow));
         }
 
-        Result Measure(Scenario s, Family f, float fmin, float beta, float k, float g = 0)
+        Result Measure(Scenario s, Family f, float fmin, float beta, float k, float g = 0, float lam = 0)
         {
-            var r = new Result { family = f, fmin = fmin, beta = beta, k = k, g = g, jitter = Still(s, f, fmin, beta, k, g) };
-            Swing(s, f, fmin, beta, k, g, 40f, .5f, 3, true, out r.lagUp, out r.gainUp);
-            Swing(s, f, fmin, beta, k, g, 40f, .5f, 3, false, out r.lagSide, out r.gainSide);
-            Swing(s, f, fmin, beta, k, g, 20f, .1f, 2, false, out r.lagSlow, out _);
+            var r = new Result { family = f, fmin = fmin, beta = beta, k = k, g = g, lam = lam, jitter = Still(s, f, fmin, beta, k, g, lam) };
+            Swing(s, f, fmin, beta, k, g, lam, 40f, .5f, 3, true, out r.lagUp, out r.gainUp);
+            Swing(s, f, fmin, beta, k, g, lam, 40f, .5f, 3, false, out r.lagSide, out r.gainSide);
+            Swing(s, f, fmin, beta, k, g, lam, 20f, .1f, 2, false, out r.lagSlow, out _);
             return r;
         }
 
@@ -318,6 +319,73 @@ namespace FamilyAdventure.PlayTests
             var text = string.Join("\n", lines.Concat(grid));
             Debug.Log(text);
             File.WriteAllText(Path.Combine(Application.temporaryCachePath, "bone_filter_soft.txt"), text);
+            Assert.That(sanity, Is.Empty, string.Join("\n", sanity));
+        }
+
+        // The soft threshold variant: speed threshold s_mean (s_i/s_mean)^lambda per axis, base cutoff with gamma 0
+        // (as uniform) or 1 (as directional). gamma 0 / lambda 0 is uniform and gamma 1 / lambda 1 is directional, so
+        // "ambang disetel" (lambda in {0, .25, .5, .75, 1} x gamma in {0, 1}, with fmin and beta) contains both.
+        // Writes bone_filter_soft_threshold.txt.
+        static readonly float[] Lambdas = { 0f, .25f, .5f, .75f, 1f };
+
+        [Test, Timeout(3600000)] public void SoftThreshold_FeasibilityTable()
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            var scenarios = new List<Scenario>();
+            foreach (float rho in new[] { 0f, .6f }) foreach (int deg in new[] { 0, 45, 80 }) scenarios.Add(new Scenario { orientation = deg, rho = rho });
+            var lines = new List<string>
+            {
+                "Studi kelayakan varian ambang lunak (noise 4/4/10 mm, 12,5 Hz, " + Seeds + " seed). Jitter saat diam (deg), setelan terbaik dalam batas lag.",
+                "L=x: ambang kecepatan s_rata (s_i/s_rata)^x, batas dasar seperti seragam (g=0). L=0 = seragam; g=1, L=1 = berarah.",
+                "'ambang disetel' memilih L dari {0..1} dan g dari {0, 1} bersama fmin dan beta.",
+                "",
+            };
+            var grid = new List<string> { "", "SEMUA SETELAN: skenario | g | L | fmin | beta | jitter | lag A tegak / A datar / B datar (ms)" };
+            var sanity = new List<string>();
+            foreach (var s in scenarios)
+            {
+                var results = new List<(string name, Result r)>();
+                foreach (float fmin in Fmins)
+                    foreach (float beta in Betas)
+                    {
+                        results.Add(("asli", Measure(s, Family.Original, fmin, beta, 1f)));
+                        foreach (float g in new[] { 0f, 1f })
+                            foreach (float lam in Lambdas)
+                            {
+                                var r = Measure(s, Family.SoftThreshold, fmin, beta, 1f, g, lam);
+                                results.Add((string.Format(inv, "g={0} L={1}", g, lam), r));
+                                grid.Add(string.Format(inv, "{0} | {1} | {2} | {3} | {4} | {5:0.00} | {6:0} / {7:0} / {8:0}", s.Label, g, lam, fmin, beta,
+                                    r.jitter, r.lagUp * 1000, r.lagSide * 1000, r.lagSlow * 1000));
+                            }
+                    }
+                lines.Add($"== {s.Label} ==");
+                foreach (float budget in Budgets)
+                {
+                    Result? Best(System.Func<string, bool> which)
+                    {
+                        var ok = results.Where(x => which(x.name) && x.r.Lag <= budget).Select(x => x.r).ToList();
+                        return ok.Count > 0 ? ok.OrderBy(r => r.jitter).First() : (Result?)null;
+                    }
+                    string Cell(Result? r) => r.HasValue ? r.Value.jitter.ToString("0.00", inv) : "-";
+                    var asli = Best(n => n == "asli");
+                    var uni = Best(n => n == "g=0 L=0");
+                    var dir = Best(n => n == "g=1 L=1");
+                    var tuned = Best(n => n != "asli");
+                    var line = $"  batas {budget * 1000:0} ms | asli {Cell(asli)} | seragam {Cell(uni)} | berarah {Cell(dir)}";
+                    foreach (float lam in Lambdas.Skip(1).Take(3)) line += string.Format(inv, " | L={0} {1}", lam, Cell(Best(n => n == string.Format(inv, "g=0 L={0}", lam))));
+                    line += $" | ambang disetel {Cell(tuned)}";
+                    if (tuned.HasValue) line += string.Format(inv, " (g={0}, L={1}, fmin {2}, beta {3})", tuned.Value.g, tuned.Value.lam, tuned.Value.fmin, tuned.Value.beta);
+                    if (tuned.HasValue && uni.HasValue) line += $" | vs seragam {100f * (1f - tuned.Value.jitter / uni.Value.jitter):0}%";
+                    if (tuned.HasValue && asli.HasValue) line += $" | vs asli {100f * (1f - tuned.Value.jitter / asli.Value.jitter):0}%";
+                    lines.Add(line);
+                    if (tuned.HasValue && uni.HasValue && tuned.Value.jitter > uni.Value.jitter + 1e-6f) sanity.Add($"{s.Label} {budget}: tuned noisier than uniform");
+                    if (tuned.HasValue && dir.HasValue && tuned.Value.jitter > dir.Value.jitter + 1e-6f) sanity.Add($"{s.Label} {budget}: tuned noisier than directional");
+                }
+                lines.Add("");
+            }
+            var text = string.Join("\n", lines.Concat(grid));
+            Debug.Log(text);
+            File.WriteAllText(Path.Combine(Application.temporaryCachePath, "bone_filter_soft_threshold.txt"), text);
             Assert.That(sanity, Is.Empty, string.Join("\n", sanity));
         }
     }

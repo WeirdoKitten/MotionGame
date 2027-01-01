@@ -150,7 +150,7 @@ Spesifikasi sumber: `docs/motion/` (GDD Star Catch, Follow the Line, Avoid the R
     dengan rekaman nyata.
     Filter bawaan sejak studi kelayakan sintetis: **One Euro seragam** (fmin 0,4, beta 8, k 1), yang paling konsisten unggul pada tambahan lag 100–125 ms (`BoneFilterFeasibilityTests`).
     Tombol Filter (urutan): **Kalman S²** → **Kalman S² adaptif** → **Kalman S² + Euro** → **One Euro asli** →
-    **One Euro singgung** → **One Euro seragam** → **One Euro berarah** → **One Euro berarah lunak** → **One Euro 2D** → **Avg + Batas** → **Tanpa filter**.
+    **One Euro singgung** → **One Euro seragam** → **One Euro berarah** → **One Euro berarah lunak** → **One Euro ambang lunak** → **One Euro 2D** → **Avg + Batas** → **Tanpa filter**.
     - *One Euro asli* (`OneEuro`): One Euro per komponen x/y/z arah tulang, lalu dinormalisasi (min cutoff 1,2, beta 0,5).
     - *One Euro singgung / seragam / berarah* (`OneEuroTangent`, `OneEuroUniform`, `OneEuroDirectional`,
       kelas `DirectionalOneEuro`): tiga tingkat metode TA (proposal Lampiran 2). Semuanya menyaring perubahan arah di
@@ -162,6 +162,10 @@ Spesifikasi sumber: `docs/motion/` (GDD Star Catch, Follow the Line, Avoid the R
     - *One Euro berarah lunak* (`OneEuroSoft`): f_i = fmin·(σ_rata/σ_i)^γ + β·max(0, |ω_i| − kσ_rata/Δt), dengan
       `SphereEuroGamma` (bawaan 0,5). γ = 0 sama persis dengan seragam, dan γ = 1 membagi batas dasar seperti berarah.
       Ambang kecepatan memakai σ_rata, supaya gerakan nyata ke arah kedalaman tidak terlambat diikuti.
+    - *One Euro ambang lunak* (`OneEuroSoftThreshold`): batas dasar seperti seragam, ambang kecepatan per sumbu
+      σ_rata·(σ_i/σ_rata)^λ dengan `SphereEuroLambda` (bawaan 0,5). λ = 0 memakai σ_rata (seragam), λ = 1 memakai σ_i.
+      Studi `SoftDirectional_FeasibilityTable` menunjukkan pembagian batas dasar (γ) tidak membantu; keuntungan dan
+      kerugian berarah datang dari ambang kecepatan, yang diatur varian ini (`SoftThreshold_FeasibilityTable`).
     - *Kalman S² adaptif* (`KalmanSpeed`): Q dasar 10× lebih kecil (0,03, lebih halus saat diam), dinaikkan oleh
       yang terbesar dari skala NIS dan 1 + (kecepatan / 0,5 rad/s)², dengan kecepatan = perkiraan kecepatan sudut
       filter sendiri (maks 2000×). NIS hanya melonjak di awal gerakan; kecepatan tetap tinggi selama tulang bergerak.

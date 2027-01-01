@@ -42,9 +42,9 @@ class FixtureTests(unittest.TestCase):
 
     def test_scalar_filters_match_csharp(self):
         noise, runs = load_fixture()
-        self.assertEqual(len(runs), 9)
+        self.assertEqual(len(runs), 11)
         for (family, fmin, beta, k, g), rows in runs.items():
-            flt = mf.make_filter(family, fmin, beta, k, g)
+            flt = mf.make_filter(family, fmin, beta, k, g, g)  # g is gamma for lunak, lambda for ambang
             worst = 0.0
             for i, r in enumerate(rows):
                 z = np.array([float(r["zx"]), float(r["zy"]), float(r["zz"])])
@@ -62,16 +62,19 @@ class FixtureTests(unittest.TestCase):
 
     def test_grid_filters_match_scalar(self):
         noise, runs = load_fixture()
-        for family in ("asli", "singgung", "seragam", "berarah", "lunak"):
+        for family in ("asli", "singgung", "seragam", "berarah", "lunak", "ambang"):
             keys = [key for key in runs if key[0] == family]
             rows = runs[keys[0]]
             times = [float(r["t"]) for r in rows]
             vecs = [np.array([float(r["zx"]), float(r["zy"]), float(r["zz"])]) * 0.24 for r in rows]
-            settings = [(key[1], key[2], key[3], key[4]) for key in keys] + [(0.3, 3.0, 1.0, 0.3)]
+            # (fmin, beta, k, gamma, lambda); the fixture's g is gamma for lunak and lambda for ambang.
+            settings = [(key[1], key[2], key[3], key[4] if family == "lunak" else 0.0, key[4]) for key in keys]
+            settings += [(0.3, 3.0, 1.0, 0.3, 0.6), (0.3, 3.0, 1.0, 1.0, 0.25)]
             grid = mf.replay_grid(family, settings, times, vecs, noise)
-            for g, (fmin, beta, k, gam) in enumerate(settings):
-                single = mf.replay(family, fmin, beta, k, times, vecs, noise, gamma=gam)
-                self.assertLess(np.nanmax(np.abs(grid[g] - single)), 1e-9, f"{family} {fmin} {beta} {k} {gam}")
+            for g, st in enumerate(settings):
+                single = mf.replay(family, st[0], st[1], st[2], times, vecs, noise, gamma=st[3], lam=st[4],
+                                   base_gamma=mf.sphere_gamma(family, st) if family == "ambang" else None)
+                self.assertLess(np.nanmax(np.abs(grid[g] - single)), 1e-9, f"{family} {st}")
 
 
 class MultiPassTests(unittest.TestCase):
@@ -90,12 +93,12 @@ class MultiPassTests(unittest.TestCase):
         rows = [a if i < 100 else b for i in range(n)]
         multi, expect = [], []
         for src, noise in ((0, a), (1, rows)):
-            for fam in ("singgung", "seragam", "berarah", "lunak"):
-                sets = [(0.4, 8.0, 1.0, 0.5), (1.6, 1.0, 0.5, 0.0)]
+            for fam in ("singgung", "seragam", "berarah", "lunak", "ambang"):
+                sets = [(0.4, 8.0, 1.0, 0.5, 0.5), (1.6, 1.0, 0.5, 0.0, 0.75), (0.2, 16.0, 1.0, 1.0, 0.25)]
                 ref = mf.replay_grid(fam, sets, times, vecs, noise)
                 for g, st in enumerate(sets):
                     multi.append((st[0], st[1], 0.0 if fam == "singgung" else st[2], mf.sphere_gamma(fam, st),
-                                  fam != "berarah", src))
+                                  mf.sphere_lambda(fam, st), src))
                     expect.append(ref[g])
         got = mf.replay_sphere_multi(multi, times, vecs, [a, rows])
         for g in range(len(multi)):
@@ -138,6 +141,7 @@ class EndToEndTests(unittest.TestCase):
             self.assertIn("## Batas lag 125 ms", summary)
             self.assertIn("One Euro seragam vs One Euro asli **(utama)**", summary)
             self.assertIn("One Euro berarah lunak vs One Euro seragam", summary)
+            self.assertIn("One Euro ambang lunak vs One Euro berarah", summary)
             with open(os.path.join(out, "selected.csv")) as f:
                 sel = list(csv.DictReader(f))
             self.assertTrue(sel)

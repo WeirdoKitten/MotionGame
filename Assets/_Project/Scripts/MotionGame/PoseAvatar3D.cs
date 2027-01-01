@@ -343,9 +343,9 @@ namespace FamilyAdventure.Presentation
         public static string DescribeFilterParams()
         {
             var inv = System.Globalization.CultureInfo.InvariantCulture;
-            return string.Format(inv, "euro_fmin={0}; euro_beta={1}; sphere_euro_fmin={2}; sphere_euro_beta={3}; sphere_euro_k={4}; cascade_fmin={5}; cascade_beta={6}; kalman_q={7}; kalman_speed_qbase={8}; lag_cap_s={9}; sphere_euro_gamma={10}",
+            return string.Format(inv, "euro_fmin={0}; euro_beta={1}; sphere_euro_fmin={2}; sphere_euro_beta={3}; sphere_euro_k={4}; cascade_fmin={5}; cascade_beta={6}; kalman_q={7}; kalman_speed_qbase={8}; lag_cap_s={9}; sphere_euro_gamma={10}; sphere_euro_lambda={11}",
                 BoneEuroMinCutoff, BoneEuroBeta, SphereEuroMinCutoff, SphereEuroBeta, SphereEuroK, CascadeEuroMinCutoff, CascadeEuroBeta,
-                SphereKalman.DefaultProcessNoise, SpeedQBase, LagCapSeconds, SphereEuroGamma);
+                SphereKalman.DefaultProcessNoise, SpeedQBase, LagCapSeconds, SphereEuroGamma, SphereEuroLambda);
         }
 
         Vector2 headCanvasPos, torsoCanvasPos, leftHandCanvasPos, rightHandCanvasPos, leftShoeCanvasPos, rightShoeCanvasPos;
@@ -962,7 +962,9 @@ namespace FamilyAdventure.Presentation
         public static float SphereEuroMinCutoff = .4f, SphereEuroBeta = 8f, SphereEuroK = 1f;
         // OneEuroSoft: how much of the noise ratio splits the base cutoff (0 = uniform, 1 = directional).
         public static float SphereEuroGamma = .5f;
-        public static bool IsSphereEuro(BoneFilterMode m) => m == BoneFilterMode.OneEuroTangent || m == BoneFilterMode.OneEuroUniform || m == BoneFilterMode.OneEuroDirectional || m == BoneFilterMode.OneEuroSoft;
+        // OneEuroSoftThreshold: base cutoff as uniform (gamma 0), speed threshold s_mean (s_i/s_mean)^lambda per axis.
+        public static float SphereEuroLambda = .5f;
+        public static bool IsSphereEuro(BoneFilterMode m) => m == BoneFilterMode.OneEuroTangent || m == BoneFilterMode.OneEuroUniform || m == BoneFilterMode.OneEuroDirectional || m == BoneFilterMode.OneEuroSoft || m == BoneFilterMode.OneEuroSoftThreshold;
         public DirectionalOneEuro BoneSphereEuro(int bone) => boneSphereEuro[bone];
         // Kalman with speed-driven process noise: a 10x lower base Q (smoother when still), raised by the larger of
         // the NIS scale and 1 + (speed / SpeedQRef)^2, where speed is the filter's own angular speed estimate. NIS
@@ -1053,7 +1055,9 @@ namespace FamilyAdventure.Presentation
                         bool directional = Filter == BoneFilterMode.OneEuroDirectional;
                         double k = Filter == BoneFilterMode.OneEuroTangent ? 0 : SphereEuroK;
                         float noiseLen = boneNoise[b].Calibrated ? boneNoise[b].Length : len;
-                        if (Filter == BoneFilterMode.OneEuroSoft)
+                        if (Filter == BoneFilterMode.OneEuroSoftThreshold)
+                            se.Update(z, step, boneNoise[b], noiseLen, SphereEuroMinCutoff, SphereEuroBeta, k, 0, SphereEuroLambda, 0);
+                        else if (Filter == BoneFilterMode.OneEuroSoft)
                             se.Update(z, step, boneNoise[b], noiseLen, SphereEuroMinCutoff, SphereEuroBeta, k, SphereEuroGamma, true);
                         else
                             se.Update(z, step, boneNoise[b], noiseLen, SphereEuroMinCutoff, SphereEuroBeta, k, directional);

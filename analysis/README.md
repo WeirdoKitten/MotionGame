@@ -20,7 +20,7 @@ tambahan lag, dan uji Wilcoxon.
    ```
 
    Pilihan:
-   - `--primary seragam|berarah|lunak` (bawaan: `seragam`) menentukan perbandingan dengan One Euro asli yang
+   - `--primary seragam|berarah|lunak|ambang` (bawaan: `seragam`) menentukan perbandingan dengan One Euro asli yang
      dijadikan hipotesis utama. Perbandingan lainnya tetap dihitung dan ditandai sebagai eksploratif.
    - `--quick` memakai grid parameter kecil, untuk cek cepat saja.
 3. Hasilnya ada di `hasil/`:
@@ -45,6 +45,10 @@ tambahan lag, dan uji Wilcoxon.
 - **berarah lunak**: batas frekuensi dasar sumbu *i* adalah fmin·(σ_rata/σ_i)^γ, dan ambang kecepatannya memakai
   σ_rata. γ ikut disetel dari {0; 0,25; 0,5; 0,75; 1}. Karena γ = 0 sama persis dengan seragam, varian ini tidak
   mungkin lebih buruk dari seragam pada data penyetelan.
+- **ambang lunak**: ambang kecepatan sumbu *i* adalah σ_rata·(σ_i/σ_rata)^λ, sehingga λ = 0 memakai σ_rata
+  (seperti seragam) dan λ = 1 memakai σ_i (seperti berarah). λ disetel dari {0; 0,25; 0,5; 0,75; 1}, dan
+  pembagian batas dasar γ dari {0; 1}. Karena seragam (γ = 0, λ = 0) dan berarah (γ = 1, λ = 1) termasuk di
+  dalamnya, varian ini tidak mungkin lebih buruk dari keduanya pada data penyetelan.
 
 ## Cara menghitung, singkatnya
 
