@@ -31,7 +31,7 @@ def load_fixture():
     noise = mf.BoneNoise.from_six(six, length)
     runs = {}
     for r in rows:
-        key = (r["family"], float(r["fmin"]), float(r["beta"]), float(r["k"]))
+        key = (r["family"], float(r["fmin"]), float(r["beta"]), float(r["k"]), float(r.get("g", 0)))
         runs.setdefault(key, []).append(r)
     return noise, runs
 
@@ -42,9 +42,9 @@ class FixtureTests(unittest.TestCase):
 
     def test_scalar_filters_match_csharp(self):
         noise, runs = load_fixture()
-        self.assertEqual(len(runs), 7)
-        for (family, fmin, beta, k), rows in runs.items():
-            flt = mf.make_filter(family, fmin, beta, k)
+        self.assertEqual(len(runs), 9)
+        for (family, fmin, beta, k, g), rows in runs.items():
+            flt = mf.make_filter(family, fmin, beta, k, g)
             worst = 0.0
             for i, r in enumerate(rows):
                 z = np.array([float(r["zx"]), float(r["zy"]), float(r["zz"])])
@@ -58,20 +58,20 @@ class FixtureTests(unittest.TestCase):
                     o = flt.step(z, t, dt, noise, noise.length)
                 ref = np.array([float(r["ox"]), float(r["oy"]), float(r["oz"])])
                 worst = max(worst, math.degrees(math.acos(min(1.0, float(o @ ref) / np.linalg.norm(o) / np.linalg.norm(ref)))))
-            self.assertLess(worst, 0.01, f"{family} fmin={fmin} beta={beta} k={k}: worst {worst:.5f} deg")
+            self.assertLess(worst, 0.01, f"{family} fmin={fmin} beta={beta} k={k} g={g}: worst {worst:.5f} deg")
 
     def test_grid_filters_match_scalar(self):
         noise, runs = load_fixture()
-        for family in ("asli", "singgung", "seragam", "berarah"):
+        for family in ("asli", "singgung", "seragam", "berarah", "lunak"):
             keys = [key for key in runs if key[0] == family]
             rows = runs[keys[0]]
             times = [float(r["t"]) for r in rows]
             vecs = [np.array([float(r["zx"]), float(r["zy"]), float(r["zz"])]) * 0.24 for r in rows]
-            settings = [(key[1], key[2], key[3]) for key in keys] + [(0.3, 3.0, 1.0)]
+            settings = [(key[1], key[2], key[3], key[4]) for key in keys] + [(0.3, 3.0, 1.0, 0.3)]
             grid = mf.replay_grid(family, settings, times, vecs, noise)
-            for g, (fmin, beta, k) in enumerate(settings):
-                single = mf.replay(family, fmin, beta, k, times, vecs, noise)
-                self.assertLess(np.nanmax(np.abs(grid[g] - single)), 1e-9, f"{family} {fmin} {beta} {k}")
+            for g, (fmin, beta, k, gam) in enumerate(settings):
+                single = mf.replay(family, fmin, beta, k, times, vecs, noise, gamma=gam)
+                self.assertLess(np.nanmax(np.abs(grid[g] - single)), 1e-9, f"{family} {fmin} {beta} {k} {gam}")
 
 
 class MultiPassTests(unittest.TestCase):
@@ -90,11 +90,12 @@ class MultiPassTests(unittest.TestCase):
         rows = [a if i < 100 else b for i in range(n)]
         multi, expect = [], []
         for src, noise in ((0, a), (1, rows)):
-            for fam in ("singgung", "seragam", "berarah"):
-                sets = [(0.4, 8.0, 1.0), (1.6, 1.0, 0.5)]
+            for fam in ("singgung", "seragam", "berarah", "lunak"):
+                sets = [(0.4, 8.0, 1.0, 0.5), (1.6, 1.0, 0.5, 0.0)]
                 ref = mf.replay_grid(fam, sets, times, vecs, noise)
                 for g, st in enumerate(sets):
-                    multi.append((st[0], st[1], 0.0 if fam == "singgung" else st[2], fam == "berarah", src))
+                    multi.append((st[0], st[1], 0.0 if fam == "singgung" else st[2], mf.sphere_gamma(fam, st),
+                                  fam != "berarah", src))
                     expect.append(ref[g])
         got = mf.replay_sphere_multi(multi, times, vecs, [a, rows])
         for g in range(len(multi)):
@@ -135,7 +136,8 @@ class EndToEndTests(unittest.TestCase):
             with open(os.path.join(out, "summary.md"), encoding="utf-8") as f:
                 summary = f.read()
             self.assertIn("## Batas lag 125 ms", summary)
-            self.assertIn("One Euro berarah vs One Euro asli **(utama)**", summary)
+            self.assertIn("One Euro seragam vs One Euro asli **(utama)**", summary)
+            self.assertIn("One Euro berarah lunak vs One Euro seragam", summary)
             with open(os.path.join(out, "selected.csv")) as f:
                 sel = list(csv.DictReader(f))
             self.assertTrue(sel)

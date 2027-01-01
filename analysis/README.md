@@ -20,7 +20,7 @@ tambahan lag, dan uji Wilcoxon.
    ```
 
    Pilihan:
-   - `--primary seragam` atau `--primary berarah` (bawaan: `berarah`) menentukan perbandingan yang
+   - `--primary seragam|berarah|lunak` (bawaan: `seragam`) menentukan perbandingan dengan One Euro asli yang
      dijadikan hipotesis utama. Perbandingan lainnya tetap dihitung dan ditandai sebagai eksploratif.
    - `--quick` memakai grid parameter kecil, untuk cek cepat saja.
 3. Hasilnya ada di `hasil/`:
@@ -34,6 +34,17 @@ tambahan lag, dan uji Wilcoxon.
    - `selected.csv`: setelan yang terpilih pada tiap lipatan leave-one-participant-out.
    - `quality.csv`: porsi data yang hilang di setiap segmen. Segmen yang lebih dari 10% datanya hilang tidak
      dipakai.
+
+## Filter yang dibandingkan
+
+- **asli**: One Euro biasa pada x, y, z, lalu dinormalkan.
+- **singgung**: One Euro pada bidang singgung bola arah, tanpa model noise (k = 0).
+- **seragam**: seperti singgung, tetapi ambang kecepatannya memakai noise hasil kalibrasi yang dirata-rata.
+- **berarah**: kekuatan filter dibagi per sumbu sesuai noise sumbu itu (γ = 1), dan ambang kecepatannya juga per
+  sumbu.
+- **berarah lunak**: batas frekuensi dasar sumbu *i* adalah fmin·(σ_rata/σ_i)^γ, dan ambang kecepatannya memakai
+  σ_rata. γ ikut disetel dari {0; 0,25; 0,5; 0,75; 1}. Karena γ = 0 sama persis dengan seragam, varian ini tidak
+  mungkin lebih buruk dari seragam pada data penyetelan.
 
 ## Cara menghitung, singkatnya
 

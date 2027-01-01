@@ -150,7 +150,7 @@ Spesifikasi sumber: `docs/motion/` (GDD Star Catch, Follow the Line, Avoid the R
     dengan rekaman nyata.
     Filter bawaan sejak studi kelayakan sintetis: **One Euro seragam** (fmin 0,4, beta 8, k 1), yang paling konsisten unggul pada tambahan lag 100–125 ms (`BoneFilterFeasibilityTests`).
     Tombol Filter (urutan): **Kalman S²** → **Kalman S² adaptif** → **Kalman S² + Euro** → **One Euro asli** →
-    **One Euro singgung** → **One Euro seragam** → **One Euro berarah** → **One Euro 2D** → **Avg + Batas** → **Tanpa filter**.
+    **One Euro singgung** → **One Euro seragam** → **One Euro berarah** → **One Euro berarah lunak** → **One Euro 2D** → **Avg + Batas** → **Tanpa filter**.
     - *One Euro asli* (`OneEuro`): One Euro per komponen x/y/z arah tulang, lalu dinormalisasi (min cutoff 1,2, beta 0,5).
     - *One Euro singgung / seragam / berarah* (`OneEuroTangent`, `OneEuroUniform`, `OneEuroDirectional`,
       kelas `DirectionalOneEuro`): tiga tingkat metode TA (proposal Lampiran 2). Semuanya menyaring perubahan arah di
@@ -159,6 +159,9 @@ Spesifikasi sumber: `docs/motion/` (GDD Star Catch, Follow the Line, Avoid the R
       β·max(0, |ω_i| − kσ_i/Δt), σ_rata = √((σ1² + σ2²)/2). Laju ω dihaluskan 1 Hz. Parameter `SphereEuroMinCutoff`,
       `SphereEuroBeta`, `SphereEuroK` (bawaan 0,4 / 8 / 1) ditulis ke CSV (`# filter_params`). Kalau σ1 ≈ σ2, sumbu
       eigen tidak tentu; kode memakai sumbu basis supaya pembulatan tidak memutar sumbu ambang.
+    - *One Euro berarah lunak* (`OneEuroSoft`): f_i = fmin·(σ_rata/σ_i)^γ + β·max(0, |ω_i| − kσ_rata/Δt), dengan
+      `SphereEuroGamma` (bawaan 0,5). γ = 0 sama persis dengan seragam, dan γ = 1 membagi batas dasar seperti berarah.
+      Ambang kecepatan memakai σ_rata, supaya gerakan nyata ke arah kedalaman tidak terlambat diikuti.
     - *Kalman S² adaptif* (`KalmanSpeed`): Q dasar 10× lebih kecil (0,03, lebih halus saat diam), dinaikkan oleh
       yang terbesar dari skala NIS dan 1 + (kecepatan / 0,5 rad/s)², dengan kecepatan = perkiraan kecepatan sudut
       filter sendiri (maks 2000×). NIS hanya melonjak di awal gerakan; kecepatan tetap tinggi selama tulang bergerak.

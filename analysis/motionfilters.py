@@ -6,7 +6,7 @@ ReplayReference_WritesFilterOutputsForPython):
 
   OneEuro            <- OneEuroFilter.cs                (the original One Euro, one scalar signal)
   OriginalOneEuro3D  <- PoseAvatar3D, mode OneEuro      (One Euro per x/y/z component, then normalised)
-  SphereOneEuro      <- BoneDirectionFilter.cs DirectionalOneEuro (tangent / uniform / directional)
+  SphereOneEuro      <- BoneDirectionFilter.cs DirectionalOneEuro (tangent / uniform / directional / soft)
   BoneNoise          <- BoneDirectionFilter.cs BoneNoise.Tangent (K2: R = B^T Sigma B / L^2)
   still_covariance   <- BoneDirectionFilter.cs StillCalibrator (K1)
 
@@ -155,13 +155,21 @@ def _rotate(v, axis, angle):
     return v * c + _cross(axis, v) * s + axis * (axis @ v) * (1 - c)
 
 
+def _ratio(r, gamma):
+    """r ** gamma with the exact shortcuts the C# code takes (0 -> 1, 1 -> r)."""
+    return 1.0 if gamma == 0 else r if gamma == 1 else r ** gamma
+
+
 class SphereOneEuro:
-    """DirectionalOneEuro. mode: 'tangent' (k forced to 0, uniform), 'uniform' or 'directional'."""
+    """DirectionalOneEuro. mode: 'tangent' (k forced to 0, uniform), 'uniform', 'directional' or 'soft' (gamma, speed
+    threshold from sigma_mean): f_i = fmin (s_mean/s_i)^gamma + beta max(0, |w_i| - k s_thr/dt)."""
 
     DERIVATIVE_CUTOFF = 1.0
 
-    def __init__(self, fmin, beta, k, mode):
+    def __init__(self, fmin, beta, k, mode, gamma=0.0):
         self.fmin, self.beta, self.k, self.mode = fmin, beta, (0.0 if mode == "tangent" else k), mode
+        self.gamma = {"directional": 1.0, "soft": gamma}.get(mode, 0.0)
+        self.mean_threshold = mode != "directional"
         self.initialized = False
         self.d = np.array([0.0, -1.0, 0.0])
         self.e1 = np.array([1.0, 0.0, 0.0])
@@ -192,17 +200,17 @@ class SphereOneEuro:
         n1, n2 = float(log @ self.e1), float(log @ self.e2)
         r11, r12, r22 = noise.tangent(self.e1, self.e2, length)
         l1, l2, c, s = eigen2(r11, r12, r22)
-        mean = math.sqrt(0.5 * (l1 + l2))
-        directional = self.mode == "directional"
-        s1 = max(math.sqrt(l1) if directional else mean, 1e-6)
-        s2 = max(math.sqrt(l2) if directional else mean, 1e-6)
+        mean = max(math.sqrt(0.5 * (l1 + l2)), 1e-6)
+        s1, s2 = max(math.sqrt(l1), 1e-6), max(math.sqrt(l2), 1e-6)
+        t1, t2 = (mean, mean) if self.mean_threshold else (s1, s2)
+        g1, g2 = _ratio(mean / s1, self.gamma), _ratio(mean / s2, self.gamma)
         ad = self.alpha(self.DERIVATIVE_CUTOFF, dt)
         self.w1 += ad * (n1 / dt - self.w1)
         self.w2 += ad * (n2 / dt - self.w2)
         o1, o2 = c * self.w1 + s * self.w2, -s * self.w1 + c * self.w2
         v1, v2 = c * n1 + s * n2, -s * n1 + c * n2
-        f1 = self.fmin * mean / s1 + self.beta * max(0.0, abs(o1) - self.k * s1 / dt)
-        f2 = self.fmin * mean / s2 + self.beta * max(0.0, abs(o2) - self.k * s2 / dt)
+        f1 = self.fmin * g1 + self.beta * max(0.0, abs(o1) - self.k * t1 / dt)
+        f2 = self.fmin * g2 + self.beta * max(0.0, abs(o2) - self.k * t2 / dt)
         x1, x2 = self.alpha(f1, dt) * v1, self.alpha(f2, dt) * v2
         b1, b2 = c * x1 - s * x2, s * x1 + c * x2
         self._move(b1 * self.e1 + b2 * self.e2)
@@ -227,21 +235,22 @@ class SphereOneEuro:
         return self.d.copy()
 
 
-FAMILIES = ("mentah", "asli", "singgung", "seragam", "berarah")
+FAMILIES = ("mentah", "asli", "singgung", "seragam", "berarah", "lunak")
+SPHERE_FAMILIES = ("singgung", "seragam", "berarah", "lunak")
 
 
-def make_filter(family, fmin=0.0, beta=0.0, k=1.0):
+def make_filter(family, fmin=0.0, beta=0.0, k=1.0, gamma=0.5):
     if family == "asli":
         return OriginalOneEuro3D(fmin, beta)
-    if family in ("singgung", "seragam", "berarah"):
-        mode = {"singgung": "tangent", "seragam": "uniform", "berarah": "directional"}[family]
-        return SphereOneEuro(fmin, beta, k, mode)
+    if family in SPHERE_FAMILIES:
+        mode = {"singgung": "tangent", "seragam": "uniform", "berarah": "directional", "lunak": "soft"}[family]
+        return SphereOneEuro(fmin, beta, k, mode, gamma)
     if family == "mentah":
         return None
     raise ValueError(family)
 
 
-def replay(family, fmin, beta, k, times, vectors, noise, world=None):
+def replay(family, fmin, beta, k, times, vectors, noise, world=None, gamma=0.5):
     """Runs one filter over one bone, the way PoseAvatar3D.UpdateBones does.
 
     times: pose times (s) of the rows where the model found the body, in order. vectors: the bone vector (3,) for
@@ -250,7 +259,7 @@ def replay(family, fmin, beta, k, times, vectors, noise, world=None):
     caller (the app keeps the last pose then). Returns an (n, 3) array of filtered directions (NaN where the bone was
     not seen)."""
     out = np.full((len(times), 3), np.nan)
-    flt = make_filter(family, fmin, beta, k)
+    flt = make_filter(family, fmin, beta, k, gamma)
     seen = False
     unseen_age = 0.0
     last_time = None
@@ -342,13 +351,14 @@ class GridOriginalOneEuro3D:
 
 
 class GridSphereOneEuro:
-    """SphereOneEuro for settings (fmin[i], beta[i], k[i], directional[i])."""
+    """SphereOneEuro for settings (fmin[i], beta[i], k[i], gamma[i], mean_threshold[i])."""
 
-    def __init__(self, fmin, beta, k, directional):
+    def __init__(self, fmin, beta, k, gamma, mean_threshold):
         self.fmin = np.asarray(fmin, dtype=float)
         self.beta = np.asarray(beta, dtype=float)
         self.k = np.asarray(k, dtype=float)
-        self.directional = np.asarray(directional, dtype=bool)
+        self.gamma = np.asarray(gamma, dtype=float)
+        self.mean_threshold = np.asarray(mean_threshold, dtype=bool)
         g = len(self.fmin)
         self.d = np.zeros((g, 3)); self.e1 = np.zeros((g, 3)); self.e2 = np.zeros((g, 3))
         self.w1 = np.zeros(g); self.w2 = np.zeros(g)
@@ -389,15 +399,18 @@ class GridSphereOneEuro:
         sn = np.where(use_b, r12, np.where(r11 >= r22, 0.0, 1.0))
         c = np.where(degenerate, 1.0, c); sn = np.where(degenerate, 0.0, sn)
         nn = np.hypot(c, sn); c = c / nn; sn = sn / nn
-        smean = np.sqrt(0.5 * (lam1 + lam2))
-        s1 = np.maximum(np.where(self.directional, np.sqrt(lam1), smean), 1e-6)
-        s2 = np.maximum(np.where(self.directional, np.sqrt(lam2), smean), 1e-6)
+        smean = np.maximum(np.sqrt(0.5 * (lam1 + lam2)), 1e-6)
+        s1 = np.maximum(np.sqrt(lam1), 1e-6); s2 = np.maximum(np.sqrt(lam2), 1e-6)
+        t1 = np.where(self.mean_threshold, smean, s1); t2 = np.where(self.mean_threshold, smean, s2)
+        g = self.gamma
+        g1 = np.where(g == 0, 1.0, np.where(g == 1, smean / s1, (smean / s1) ** g))
+        g2 = np.where(g == 0, 1.0, np.where(g == 1, smean / s2, (smean / s2) ** g))
         ad = OneEuro.alpha(1.0, dt)
         self.w1 += ad * (n1 / dt - self.w1); self.w2 += ad * (n2 / dt - self.w2)
         o1 = c * self.w1 + sn * self.w2; o2 = -sn * self.w1 + c * self.w2
         v1 = c * n1 + sn * n2; v2 = -sn * n1 + c * n2
-        f1 = self.fmin * smean / s1 + self.beta * np.maximum(0.0, np.abs(o1) - self.k * s1 / dt)
-        f2 = self.fmin * smean / s2 + self.beta * np.maximum(0.0, np.abs(o2) - self.k * s2 / dt)
+        f1 = self.fmin * g1 + self.beta * np.maximum(0.0, np.abs(o1) - self.k * t1 / dt)
+        f2 = self.fmin * g2 + self.beta * np.maximum(0.0, np.abs(o2) - self.k * t2 / dt)
         x1 = _alpha_vec(f1, dt) * v1; x2 = _alpha_vec(f2, dt) * v2
         b1 = c * x1 - sn * x2; b2 = sn * x1 + c * x2
         w = b1[:, None] * self.e1 + b2[:, None] * self.e2
@@ -422,16 +435,26 @@ class GridSphereOneEuro:
         return self.d.copy()
 
 
+def sphere_gamma(family, setting):
+    """gamma of a tangent-plane family: 1 for berarah, the setting's 4th number (default 0.5) for lunak, else 0."""
+    if family == "berarah":
+        return 1.0
+    if family == "lunak":
+        return setting[3] if len(setting) > 3 else 0.5
+    return 0.0
+
+
 def replay_grid(family, settings, times, vectors, noise, world=None):
-    """replay() for many settings of one family at once. settings: list of (fmin, beta, k). noise: a BoneNoise, or a
+    """replay() for many settings of one family at once. settings: list of (fmin, beta, k[, gamma]). noise: a BoneNoise, or a
     list with one BoneNoise per row (e.g. per-orientation calibration). Returns (len(settings), n, 3)."""
     g = len(settings)
     out = np.full((g, len(times), 3), np.nan)
     fmin = [s[0] for s in settings]; beta = [s[1] for s in settings]; k = [s[2] for s in settings]
     if family == "asli":
         flt = GridOriginalOneEuro3D(fmin, beta)
-    elif family in ("singgung", "seragam", "berarah"):
-        flt = GridSphereOneEuro(fmin, beta, [0.0 if family == "singgung" else x for x in k], [family == "berarah"] * g)
+    elif family in SPHERE_FAMILIES:
+        gam = [sphere_gamma(family, st) for st in settings]
+        flt = GridSphereOneEuro(fmin, beta, [0.0 if family == "singgung" else x for x in k], gam, [family != "berarah"] * g)
     elif family == "mentah":
         flt = None
     else:
@@ -475,13 +498,13 @@ def replay_grid(family, settings, times, vectors, noise, world=None):
 
 def replay_sphere_multi(settings, times, vectors, sources, world=None):
     """All tangent-plane One Euro settings of one bone in a single pass. settings: list of
-    (fmin, beta, k, directional, source) where source indexes `sources`, each a BoneNoise or a per-row list of them.
+    (fmin, beta, k, gamma, mean_threshold, source) where source indexes `sources`, each a BoneNoise or a per-row list.
     Same result as replay_grid per family (tested). Returns (len(settings), n, 3)."""
     g = len(settings)
     out = np.full((g, len(times), 3), np.nan)
     flt = GridSphereOneEuro([s_[0] for s_ in settings], [s_[1] for s_ in settings], [s_[2] for s_ in settings],
-                            [s_[3] for s_ in settings])
-    src = np.array([s_[4] for s_ in settings])
+                            [s_[3] for s_ in settings], [s_[4] for s_ in settings])
+    src = np.array([s_[5] for s_ in settings])
     seen = False
     unseen_age = 0.0
     last_time = None

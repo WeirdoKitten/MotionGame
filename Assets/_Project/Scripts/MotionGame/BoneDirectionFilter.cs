@@ -13,7 +13,7 @@ namespace FamilyAdventure.Presentation
     // OneEuro = the original One Euro per x/y/z component, normalised. The three tangent-plane One Euro modes are the
     // thesis steps (proposal III.4): OneEuroTangent works on the direction change itself, OneEuroUniform adds the
     // noise threshold k*sigma/dt, OneEuroDirectional also damps the shakier direction harder.
-    public enum BoneFilterMode { OneEuro, KalmanS2, Raw, AvgBoundary, OneEuro2D, KalmanEuro, KalmanSpeed, OneEuroTangent, OneEuroUniform, OneEuroDirectional }
+    public enum BoneFilterMode { OneEuro, KalmanS2, Raw, AvgBoundary, OneEuro2D, KalmanEuro, KalmanSpeed, OneEuroTangent, OneEuroUniform, OneEuroDirectional, OneEuroSoft }
 
     // K1 + K2: noise of one bone. SigmaDelta is the 3x3 covariance (m^2) of the bone vector
     // delta = child - parent, which already equals Sa + Sb - Sab - Sba (cross-covariance included).
@@ -80,6 +80,13 @@ namespace FamilyAdventure.Presentation
 
         // One new sample z (unit) taken dt seconds after the last. k = 0 with directional = false gives the tangent mode.
         public void Update(Vector3 z, double dt, BoneNoise noise, float length, double fmin, double beta, double k, bool directional)
+            => Update(z, dt, noise, length, fmin, beta, k, directional ? 1 : 0, !directional);
+
+        // General form. Per eigen axis i: f_i = fmin (s_mean / s_i)^gamma + beta max(0, |w_i| - k s_thr / dt), with
+        // s_thr = s_mean when meanThreshold, else s_i. gamma 0 + meanThreshold = uniform; gamma 1 without = directional.
+        // In between ("soft"): the base cutoff is split by only part of the noise ratio, and real movement along the
+        // noisy (depth) axis is noticed as early as along the quiet one.
+        public void Update(Vector3 z, double dt, BoneNoise noise, float length, double fmin, double beta, double k, double gamma, bool meanThreshold)
         {
             if (!Initialized) { Reset(z); return; }
             if (dt <= 0) return;
@@ -88,17 +95,20 @@ namespace FamilyAdventure.Presentation
             noise.Tangent(E1, E2, length, out double r11, out double r12, out double r22);
             Eigen2(r11, r12, r22, out double l1, out double l2, out double c, out double s);
             double mean = System.Math.Sqrt(.5 * (l1 + l2));
-            double s1 = directional ? System.Math.Sqrt(l1) : mean, s2 = directional ? System.Math.Sqrt(l2) : mean;
-            s1 = System.Math.Max(s1, 1e-6); s2 = System.Math.Max(s2, 1e-6);
+            mean = System.Math.Max(mean, 1e-6);
+            double s1 = System.Math.Max(System.Math.Sqrt(l1), 1e-6), s2 = System.Math.Max(System.Math.Sqrt(l2), 1e-6);
+            double t1 = meanThreshold ? mean : s1, t2 = meanThreshold ? mean : s2;
+            double g1 = gamma == 0 ? 1 : gamma == 1 ? mean / s1 : System.Math.Pow(mean / s1, gamma);
+            double g2 = gamma == 0 ? 1 : gamma == 1 ? mean / s2 : System.Math.Pow(mean / s2, gamma);
             double ad = Alpha(DerivativeCutoff, dt);
             w1 += ad * (n1 / dt - w1); w2 += ad * (n2 / dt - w2);
             // Rate and change on the eigen axes a1 = (c, s), a2 = (-s, c).
             double o1 = c * w1 + s * w2, o2 = -s * w1 + c * w2;
             double v1 = c * n1 + s * n2, v2 = -s * n1 + c * n2;
-            double f1 = fmin * mean / s1 + beta * System.Math.Max(0, System.Math.Abs(o1) - k * s1 / dt);
-            double f2 = fmin * mean / s2 + beta * System.Math.Max(0, System.Math.Abs(o2) - k * s2 / dt);
+            double f1 = fmin * g1 + beta * System.Math.Max(0, System.Math.Abs(o1) - k * t1 / dt);
+            double f2 = fmin * g2 + beta * System.Math.Max(0, System.Math.Abs(o2) - k * t2 / dt);
             double x1 = Alpha(f1, dt) * v1, x2 = Alpha(f2, dt) * v2;
-            Sigma1 = s1; Sigma2 = s2; Cutoff1 = f1; Cutoff2 = f2;
+            Sigma1 = gamma == 0 && meanThreshold ? mean : s1; Sigma2 = gamma == 0 && meanThreshold ? mean : s2; Cutoff1 = f1; Cutoff2 = f2;
             double b1 = c * x1 - s * x2, b2 = s * x1 + c * x2;
             Move((float)b1 * E1 + (float)b2 * E2);
         }

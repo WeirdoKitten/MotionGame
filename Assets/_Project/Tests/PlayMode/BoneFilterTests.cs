@@ -690,6 +690,31 @@ namespace FamilyAdventure.PlayTests
             Assert.That(Covered(Vector3.up, false), Is.EqualTo(Covered(Vector3.forward, false)).Within(1e-3f));
         }
 
+        // Soft directional: g = 0 is the uniform filter, g = 0.5 splits the base cutoff by the square root of the noise
+        // ratio, and the speed threshold uses sigma_mean on both axes.
+        [Test] public void SoftDirectional_SpansUniformToDirectional()
+        {
+            var noise = PlaneNoise(2.29f, .92f);
+            var soft = new DirectionalOneEuro(); soft.Reset(Vector3.right);
+            soft.Update(Vector3.right, .08, noise, .25f, .2, 2, 1, .5, true);
+            Assert.That(soft.Cutoff1, Is.EqualTo(.2 * System.Math.Sqrt(1.74514 / 2.29)).Within(1e-3));
+            Assert.That(soft.Cutoff2, Is.EqualTo(.2 * System.Math.Sqrt(1.74514 / .92)).Within(1e-3));
+            var rng = new System.Random(8);
+            float N() => (float)(rng.NextDouble() - .5) * .08f;
+            var u = new DirectionalOneEuro(); var g0 = new DirectionalOneEuro(); var d = new DirectionalOneEuro(); var g1 = new DirectionalOneEuro();
+            foreach (var f in new[] { u, g0, d, g1 }) f.Reset(Vector3.right);
+            for (int i = 0; i < 150; i++)
+            {
+                Vector3 z = (Quaternion.AngleAxis(40f * Mathf.Sin(i * .07f), Vector3.up) * Vector3.right + new Vector3(N(), N(), N())).normalized;
+                u.Update(z, .08, noise, .25f, .4, 8, 1, directional: false);
+                g0.Update(z, .08, noise, .25f, .4, 8, 1, 0, true);
+                d.Update(z, .08, noise, .25f, .4, 8, 1, directional: true);
+                g1.Update(z, .08, noise, .25f, .4, 8, 1, 1, false);
+                Assert.That(g0.D, Is.EqualTo(u.D), "g = 0 is uniform, sample " + i);
+                Assert.That(g1.D, Is.EqualTo(d.D), "g = 1 with per-axis threshold is directional, sample " + i);
+            }
+        }
+
         // A fast move opens the cutoff (beta term), and a held target is reached.
         [Test] public void DirectionalOneEuro_FollowsAFastMoveAndSettles()
         {
@@ -727,8 +752,9 @@ namespace FamilyAdventure.PlayTests
             var sb = new System.Text.StringBuilder();
             sb.Append("# sigma ").Append(string.Join(" ", new[] { noise.SigmaDelta[0, 0], noise.SigmaDelta[0, 1], noise.SigmaDelta[0, 2], noise.SigmaDelta[1, 1], noise.SigmaDelta[1, 2], noise.SigmaDelta[2, 2] }.Select(v => v.ToString("R", inv))))
               .Append(" L ").Append(noise.Length.ToString("R", inv)).Append('\n');
-            sb.Append("family,fmin,beta,k,i,t,dt,zx,zy,zz,ox,oy,oz\n");
-            foreach (var (family, fmin, beta, k) in new[] { ("asli", .8f, 2f, 0f), ("asli", .1f, 8f, 0f), ("singgung", .4f, 4f, 0f), ("seragam", .4f, 8f, 1f), ("seragam", 1.6f, 1f, .5f), ("berarah", .4f, 8f, 1f), ("berarah", .2f, 16f, 2f) })
+            sb.Append("family,fmin,beta,k,g,i,t,dt,zx,zy,zz,ox,oy,oz\n");
+            foreach (var (family, fmin, beta, k, g) in new[] { ("asli", .8f, 2f, 0f, 0f), ("asli", .1f, 8f, 0f, 0f), ("singgung", .4f, 4f, 0f, 0f), ("seragam", .4f, 8f, 1f, 0f),
+                ("seragam", 1.6f, 1f, .5f, 0f), ("berarah", .4f, 8f, 1f, 1f), ("berarah", .2f, 16f, 2f, 1f), ("lunak", .4f, 8f, 1f, .5f), ("lunak", .2f, 4f, 1f, .75f) })
             {
                 var euro = new[] { new OneEuroFilter(fmin, beta, 1f), new OneEuroFilter(fmin, beta, 1f), new OneEuroFilter(fmin, beta, 1f) };
                 var sphere = new DirectionalOneEuro();
@@ -745,11 +771,12 @@ namespace FamilyAdventure.PlayTests
                     else
                     {
                         if (i == 0) sphere.Reset(z);
+                        else if (family == "lunak") sphere.Update(z, dts[i], noise, noise.Length, fmin, beta, k, g, true);
                         else sphere.Update(z, dts[i], noise, noise.Length, fmin, beta, family == "singgung" ? 0 : k, family == "berarah");
                         o = sphere.D;
                     }
                     sb.Append(family).Append(',').Append(fmin.ToString("R", inv)).Append(',').Append(beta.ToString("R", inv)).Append(',').Append(k.ToString("R", inv))
-                      .Append(',').Append(i).Append(',').Append(t.ToString("R", inv)).Append(',').Append(dts[i].ToString("R", inv))
+                      .Append(',').Append(g.ToString("R", inv)).Append(',').Append(i).Append(',').Append(t.ToString("R", inv)).Append(',').Append(dts[i].ToString("R", inv))
                       .Append(',').Append(z.x.ToString("R", inv)).Append(',').Append(z.y.ToString("R", inv)).Append(',').Append(z.z.ToString("R", inv))
                       .Append(',').Append(o.x.ToString("R", inv)).Append(',').Append(o.y.ToString("R", inv)).Append(',').Append(o.z.ToString("R", inv)).Append('\n');
                 }

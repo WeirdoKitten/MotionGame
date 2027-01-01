@@ -51,10 +51,12 @@ TAUS = np.round(np.arange(-0.100, 0.6001, 0.005), 3)
 FMINS = (0.01, 0.02, 0.05, 0.1, 0.2, 0.4, 0.8, 1.6, 3.2)
 BETAS = (0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0)
 KS = (0.5, 1.0, 2.0)
-QUICK_FMINS, QUICK_BETAS, QUICK_KS = (0.1, 0.4, 1.6), (1.0, 4.0, 16.0), (1.0,)
+GAMMAS = (0.0, 0.25, 0.5, 0.75, 1.0)  # lunak; 0 is exactly seragam (k = 1), so tuned lunak is never worse than it
+QUICK_FMINS, QUICK_BETAS, QUICK_KS, QUICK_GAMMAS = (0.1, 0.4, 1.6), (1.0, 4.0, 16.0), (1.0,), (0.0, 0.5)
 FAMILY_LABEL = {"mentah": "Mentah", "asli": "One Euro asli", "singgung": "One Euro singgung",
-                "seragam": "One Euro seragam", "berarah": "One Euro berarah"}
-COMPARISONS = (("seragam", "asli"), ("berarah", "asli"), ("berarah", "seragam"), ("singgung", "asli"))
+                "seragam": "One Euro seragam", "berarah": "One Euro berarah", "lunak": "One Euro berarah lunak"}
+COMPARISONS = (("seragam", "asli"), ("berarah", "asli"), ("berarah", "seragam"), ("singgung", "asli"),
+               ("lunak", "asli"), ("lunak", "seragam"))
 PRIOR = mf.BoneNoise(np.diag([2 * 0.008 ** 2, 2 * 0.008 ** 2, 2 * 0.02 ** 2]), 0.25, calibrated=False)
 
 
@@ -247,12 +249,15 @@ def wilcoxon_greater(d):
 
 # ----------------------------------------------------------------------------------------------- replay
 
-def settings_for(family, fmins, betas, ks):
+def settings_for(family, fmins, betas, ks, gammas=GAMMAS):
+    """Settings are (fmin, beta, k, gamma). lunak runs at k = 1 over the gammas; berarah has gamma 1."""
     if family == "mentah":
-        return [(0.0, 0.0, 0.0)]
+        return [(0.0, 0.0, 0.0, 0.0)]
     if family in ("asli", "singgung"):
-        return [(f, b, 0.0) for f in fmins for b in betas]
-    return [(f, b, k) for k in ks for f in fmins for b in betas]
+        return [(f, b, 0.0, 0.0) for f in fmins for b in betas]
+    if family == "lunak":
+        return [(f, b, 1.0, g) for g in gammas for f in fmins for b in betas]
+    return [(f, b, k, 1.0 if family == "berarah" else 0.0) for k in ks for f in fmins for b in betas]
 
 
 def calibrations(s, bone, vectors, segs):
@@ -330,16 +335,16 @@ def analyse_bone(s, bone, grid, quality):
     # Raw and the original One Euro run on their own; every tangent-plane setting (both calibrations) in one pass.
     for fam in ("mentah", "asli"):
         if fam in grid["families"]:
-            sets = settings_for(fam, grid["fmins"], grid["betas"], grid["ks"])
+            sets = settings_for(fam, grid["fmins"], grid["betas"], grid["ks"], grid["gammas"])
             measure([("tpose", fam, st) for st in sets], mf.replay_grid(fam, sets, times, vec, tpose, world))
     keys, multi = [], []
     for calib, source in (("tpose", 0), ("orientasi", 1)):
-        for fam in ("singgung", "seragam", "berarah"):
+        for fam in mf.SPHERE_FAMILIES:
             if fam not in grid["families"] or (calib == "orientasi" and fam == "singgung"):
                 continue
-            for st in settings_for(fam, grid["fmins"], grid["betas"], grid["ks"] if calib == "tpose" else (1.0,)):
+            for st in settings_for(fam, grid["fmins"], grid["betas"], grid["ks"] if calib == "tpose" else (1.0,), grid["gammas"]):
                 keys.append((calib, fam, st))
-                multi.append((st[0], st[1], 0.0 if fam == "singgung" else st[2], fam == "berarah", source))
+                multi.append((st[0], st[1], 0.0 if fam == "singgung" else st[2], st[3], fam != "berarah", source))
     if keys:
         measure(keys, mf.replay_sphere_multi(multi, times, vec, [tpose, [per_row[i] for i in idx]], world))
     return out
@@ -417,7 +422,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("data", help="folder with the research CSV files")
     ap.add_argument("--out", default="results", help="output folder (default: results)")
-    ap.add_argument("--primary", default="berarah", choices=("berarah", "seragam"),
+    ap.add_argument("--primary", default="seragam", choices=("seragam", "berarah", "lunak"),
                     help="filter of the main hypothesis, tested against One Euro asli (default: berarah)")
     ap.add_argument("--quick", action="store_true", help="small parameter grid (for a fast check)")
     args = ap.parse_args(argv)
@@ -432,9 +437,9 @@ def main(argv=None):
         if s.participant not in sessions or len(s.t) > len(sessions[s.participant].t):
             sessions[s.participant] = s
     participants = sorted(sessions)
-    grid = {"families": ("mentah", "asli", "singgung", "seragam", "berarah"),
+    grid = {"families": ("mentah", "asli", "singgung", "seragam", "berarah", "lunak"),
             "fmins": QUICK_FMINS if args.quick else FMINS, "betas": QUICK_BETAS if args.quick else BETAS,
-            "ks": QUICK_KS if args.quick else KS}
+            "ks": QUICK_KS if args.quick else KS, "gammas": QUICK_GAMMAS if args.quick else GAMMAS}
     os.makedirs(args.out, exist_ok=True)
 
     quality = []
@@ -452,7 +457,7 @@ def main(argv=None):
     # grid_results.csv
     with open(os.path.join(args.out, "grid_results.csv"), "w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["participant", "calibration", "family", "fmin", "beta", "k", "J", "J_diam2", "lag_s"]
+        w.writerow(["participant", "calibration", "family", "fmin", "beta", "k", "gamma", "J", "J_diam2", "lag_s"]
                    + [f"lag_{sw}_s" for sw in SWINGS] + [f"amp_{sw}" for sw in SWINGS] + [f"J_o{d}" for d in ORIENTATIONS])
         for (calib, fam, st), by_p in sorted(table.items()):
             for p, sm in sorted(by_p.items()):
@@ -468,7 +473,7 @@ def main(argv=None):
 
     md = ["# Hasil analisis eksperimen One Euro", ""]
     md.append(f"Peserta: {len(participants)} ({', '.join(participants)}). Kisi: fmin {list(grid['fmins'])}, "
-              f"beta {list(grid['betas'])}, k {list(grid['ks'])}. Pemilihan setelan: leave-one-participant-out"
+              f"beta {list(grid['betas'])}, k {list(grid['ks'])}, gamma (berarah lunak) {list(grid['gammas'])}. Pemilihan setelan: leave-one-participant-out"
               + (" (hanya satu peserta: dipilih pada peserta itu sendiri)." if len(participants) == 1 else "."))
     md.append("")
     md.append("## Data")
@@ -488,18 +493,18 @@ def main(argv=None):
     md.append("")
 
     selected_rows = []
-    main_families = ("mentah", "asli", "singgung", "seragam", "berarah")
+    main_families = ("mentah", "asli", "singgung", "seragam", "berarah", "lunak")
     for budget in BUDGETS:
         ms = int(round(budget * 1000))
         picks, values = {}, {}
         for fam in main_families:
             t_ = family_table("tpose", fam, None if fam in ("mentah", "asli", "singgung") else 1.0)
-            picks[fam] = choose(t_, participants, "J", budget) if fam != "mentah" else {p: (0.0, 0.0, 0.0) for p in participants}
+            picks[fam] = choose(t_, participants, "J", budget) if fam != "mentah" else {p: (0.0, 0.0, 0.0, 0.0) for p in participants}
             values[fam] = {p: (t_[picks[fam][p]][p] if picks[fam][p] is not None else None) for p in participants}
             for p in participants:
                 st = picks[fam][p]
                 sm = values[fam][p]
-                selected_rows.append([ms, p, fam, "tpose"] + (list(st) if st else ["", "", ""])
+                selected_rows.append([ms, p, fam, "tpose"] + (list(st) if st else ["", "", "", ""])
                                      + ([sm["J"], sm["lag"]] if sm else ["", ""]))
         md.append(f"## Batas lag {ms} ms")
         md.append("")
@@ -531,11 +536,11 @@ def main(argv=None):
             md.append(f"| {FAMILY_LABEL[x]} vs {FAMILY_LABEL[base]}{star} | {fmt(float(np.median(d))) if d else '-'} | "
                       f"{median_range(pct)} | {fmt(w, 1)} | {fmt(pv, 4)} | {n} |")
         md.append("")
-        md.append("| Filter | Setelan terbanyak (fmin, beta) | Lag A tegak / A datar / B datar (ms, median) | Amplitudo A tegak / A datar (%) |")
+        md.append("| Filter | Setelan terbanyak (fmin, beta; gamma untuk berarah lunak) | Lag A tegak / A datar / B datar (ms, median) | Amplitudo A tegak / A datar (%) |")
         md.append("|---|---|---|---|")
         for fam in main_families[1:]:
             sts = [picks[fam][p] for p in participants if picks[fam][p] is not None]
-            common = Counter((st[0], st[1]) for st in sts).most_common(1)
+            common = Counter((st[0], st[1]) + ((st[3],) if fam == "lunak" else ()) for st in sts).most_common(1)
             lag_cells = []
             for sw in SWINGS:
                 xs = [values[fam][p]["lags"].get(sw, math.nan) * 1000 for p in participants if values[fam][p] is not None]
@@ -602,7 +607,7 @@ def main(argv=None):
     md.append("| Batas | Filter | Kalibrasi pose T | Kalibrasi per orientasi |")
     md.append("|---|---|---|---|")
     for budget in BUDGETS:
-        for fam in ("seragam", "berarah"):
+        for fam in ("seragam", "berarah", "lunak"):
             cells = []
             for calib in ("tpose", "orientasi"):
                 t_ = family_table(calib, fam, 1.0)
@@ -617,7 +622,7 @@ def main(argv=None):
 
     with open(os.path.join(args.out, "selected.csv"), "w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["budget_ms", "participant", "family", "calibration", "fmin", "beta", "k", "J", "lag_s"])
+        w.writerow(["budget_ms", "participant", "family", "calibration", "fmin", "beta", "k", "gamma", "J", "lag_s"])
         w.writerows(selected_rows)
     with open(os.path.join(args.out, "summary.md"), "w", encoding="utf-8") as f:
         f.write("\n".join(md) + "\n")
