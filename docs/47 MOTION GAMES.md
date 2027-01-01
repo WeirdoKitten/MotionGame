@@ -155,6 +155,12 @@ Spesifikasi sumber: `docs/motion/` (GDD Star Catch, Follow the Line, Avoid the R
       filter sendiri (maks 2000×). NIS hanya melonjak di awal gerakan; kecepatan tetap tinggi selama tulang bergerak.
     - *Kalman S² + Euro* (`KalmanEuro`): keluaran Kalman S² dihaluskan lagi dengan One Euro per komponen
       (min cutoff 0,8, beta 2): lebih halus saat diam, cepat terbuka saat bergerak.
+    - *Avg + Batas* (`AvgBoundary`, usulan dosen): rata-rata sampel pose dalam jendela waktu, lalu batas + waktu
+      tahan + meluncur. Jendela dihitung dalam **detik sampel pose** (hanya sampel baru yang masuk), jadi sama di HP
+      30 atau 120 FPS; dulu 100 frame layar (≈1,7 detik di 60 FPS, lag ±0,85 detik, beda tiap FPS). Bawaan: jendela
+      0,25 s, batas 4,5° (badan/kepala ×0,875), tahan 0,15 s, meluncur 0,08 s, zona mati 30% batas, lepas paksa 3×
+      batas. Bisa diubah di Mode Peneliti → **Atur Avg + Batas** (tersimpan di HP, `AvgBoundarySettings`); nilainya
+      ditulis ke CSV (`# avg_boundary: ...`).
     - *One Euro 2D* (`OneEuro2D`): jalur asli sebelum arah tulang 3D. Tungkai digambar dari titik sendi layar yang
       di-One-Euro, ditambah tebakan kedalaman. Tidak ada keluaran arah tulang, jadi kolom tulang di CSV kosong.
     - *Tanpa filter* (`BoneFilterMode.Raw`): arah 12 tulang langsung dari world landmarks tiap sampel, tanpa filter

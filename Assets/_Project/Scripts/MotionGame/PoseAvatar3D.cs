@@ -309,29 +309,24 @@ namespace FamilyAdventure.Presentation
                 jointFilterX[i] = new OneEuroFilter(1.6f, .015f, 1f);
                 jointFilterY[i] = new OneEuroFilter(1.6f, .015f, 1f);
                 jointFilterZ[i] = new OneEuroFilter(1.2f, .008f, 1f);
-                jointAvg[i] = new WindowBoundaryFilter(WindowBoundaryFilter.DefaultWindowSize, deadzone: .004f, boundary: .015f, holdTime: .15f, glideTime: .07f);
+                jointAvg[i] = new WindowBoundaryFilter(WindowBoundaryFilter.DefaultWindowSize);
             }
             for (int i = 0; i < 4; i++)
             {
                 limbFilterX[i] = new OneEuroFilter(1.6f, .015f, 1f);
-                limbAvg[i] = new WindowBoundaryFilter(WindowBoundaryFilter.DefaultWindowSize, deadzone: .004f, boundary: .015f, holdTime: .15f, glideTime: .07f);
+                limbAvg[i] = new WindowBoundaryFilter(WindowBoundaryFilter.DefaultWindowSize);
                 if (i == 0) for (int b = 0; b < BoneCount; b++)
                 {
                     boneFilter[b] = new SphereKalman();
                     boneNoise[b] = new BoneNoise();
                     for (int c = 0; c < 3; c++) boneEuro[b * 3 + c] = new OneEuroFilter(BoneEuroMinCutoff, BoneEuroBeta, 1f);
                     for (int c = 0; c < 3; c++) boneEuroCascade[b * 3 + c] = new OneEuroFilter(CascadeEuroMinCutoff, CascadeEuroBeta, 1f);
-                    bool core = b >= BoneTorsoUp;
-                    boneAvg[b] = new WindowBoundaryFilter(
-                        WindowBoundaryFilter.DefaultWindowSize,
-                        deadzone: core ? .02f : .025f,      // ~1.1 - 1.4 deg
-                        boundary: core ? .07f : .08f,       // ~4.0 - 4.6 deg
-                        holdTime: core ? .20f : .15f,
-                        glideTime: core ? .10f : .08f);
+                    boneAvg[b] = new WindowBoundaryFilter(WindowBoundaryFilter.DefaultWindowSize);
                 }
                 limbFilterY[i] = new OneEuroFilter(1.6f, .015f, 1f);
             }
 
+            ApplyAvgSettings();
             BuildStudio();
             BuildCharacter();
             EnsureRenderTexture(RefW, RefH);
@@ -714,18 +709,19 @@ namespace FamilyAdventure.Presentation
             bool avgMode = Filter == BoneFilterMode.AvgBoundary;
             if (avgMode)
             {
-                // AvgBoundary runs its rolling N-tick average + boundary + glide on every render tick so a
-                // 100-tick window stays responsive at 60 FPS instead of waiting ~8 s at the 12.5 Hz pose rate.
+                if (avgSettingsVersion != AvgBoundarySettings.Version) ApplyAvgSettings();
+                // AvgBoundary glides on every render tick, but only a fresh pose sample enters the average: the window
+                // is AvgBoundarySettings.WindowSeconds of real samples on any phone, not N render frames.
                 for (int i = 0; i < PoseResult.JointCount; i++)
                 {
                     if (!pose.jointSeen[i] || !IsFinite(pose.joints[i])) continue;
                     float rawZ = float.IsNaN(pose.jointZ[i]) || float.IsInfinity(pose.jointZ[i]) ? 0f : Mathf.Clamp(pose.jointZ[i], -.45f, .45f);
-                    filteredJoints[i] = jointAvg[i].FilterPoint(new Vector3(pose.joints[i].x, pose.joints[i].y, rawZ), dt);
+                    filteredJoints[i] = jointAvg[i].FilterPoint(new Vector3(pose.joints[i].x, pose.joints[i].y, rawZ), dt, newSample);
                 }
                 for (int i = 0; i < 4; i++)
                 {
                     if (!pose.seen[i] || !IsFinite(pose.limbs[i])) continue;
-                    Vector3 f = limbAvg[i].FilterPoint(new Vector3(pose.limbs[i].x, pose.limbs[i].y, 0f), dt);
+                    Vector3 f = limbAvg[i].FilterPoint(new Vector3(pose.limbs[i].x, pose.limbs[i].y, 0f), dt, newSample);
                     filteredLimbs[i] = new Vector2(f.x, f.y);
                 }
                 if (bonesActive)
@@ -733,7 +729,7 @@ namespace FamilyAdventure.Presentation
                     for (int b = 0; b < BoneCount; b++)
                     {
                         if (!boneHasRaw[b] || !boneSeen[b]) continue;
-                        boneOut[b] = boneAvg[b].FilterDirection(boneRawDir[b], dt);
+                        boneOut[b] = boneAvg[b].FilterDirection(boneRawDir[b], dt, newSample);
                     }
                 }
             }
@@ -877,6 +873,32 @@ namespace FamilyAdventure.Presentation
         // only jumps at the start of a move and falls once the filter catches up; the speed stays high while the
         // bone keeps moving, so Q does not drop mid-move.
         const double SpeedQBase = .03, SpeedQRef = .5, SpeedQMaxScale = 2000;
+        // Copies the Avg + Batas settings into every WindowBoundaryFilter. Bone boundaries are angles; torso and head
+        // bones get a slightly tighter boundary and a slower hold/glide (they are longer and steadier). Screen joints use
+        // the same setting scaled to screen units (4.5 deg ~ .015). The deadzone is a fixed share of the boundary.
+        int avgSettingsVersion;
+        void ApplyAvgSettings()
+        {
+            avgSettingsVersion = AvgBoundarySettings.Version;
+            float window = AvgBoundarySettings.WindowSeconds, hold = AvgBoundarySettings.HoldTime, glide = AvgBoundarySettings.GlideTime;
+            float limbRad = AvgBoundarySettings.BoundaryDeg * Mathf.Deg2Rad;
+            void Set(WindowBoundaryFilter f, float boundary, float holdTime, float glideTime)
+            {
+                if (f == null) return;
+                f.WindowSeconds = window;
+                f.Boundary = boundary; f.Deadzone = boundary * .3f;
+                f.HoldTime = holdTime; f.GlideTime = Mathf.Max(.001f, glideTime);
+            }
+            for (int b = 0; b < BoneCount; b++)
+            {
+                bool core = b >= BoneTorsoUp;
+                Set(boneAvg[b], core ? limbRad * .875f : limbRad, core ? hold + .05f : hold, core ? glide * 1.25f : glide);
+            }
+            float screen = .015f * AvgBoundarySettings.BoundaryDeg / AvgBoundarySettings.DefaultBoundaryDeg;
+            for (int i = 0; i < PoseResult.JointCount; i++) Set(jointAvg[i], screen, hold, glide * .875f);
+            for (int i = 0; i < 4; i++) Set(limbAvg[i], screen, hold, glide * .875f);
+        }
+
         public static bool IsKalman(BoneFilterMode m) => m == BoneFilterMode.KalmanS2 || m == BoneFilterMode.KalmanEuro || m == BoneFilterMode.KalmanSpeed;
 
         void UpdateBones(PoseResult pose, float timestamp, float dt)

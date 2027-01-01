@@ -306,9 +306,61 @@ namespace FamilyAdventure.Presentation
 
     // Rolling N-tick average with deadzone, position+time boundary, and smooth glide animation.
     // Works for both 3D unit directions on S^2 (FilterDirection) and 3D joint positions (FilterPoint).
+    // Avg + Batas settings, changed on the researcher panel and saved on the device. The window is in seconds of pose
+    // samples, so it means the same on every phone whatever its frame rate. Version goes up on every change, so the
+    // avatar knows to copy the values into its filters.
+    public static class AvgBoundarySettings
+    {
+        public const float DefaultWindowSeconds = .25f, DefaultBoundaryDeg = 4.5f, DefaultHoldTime = .15f, DefaultGlideTime = .08f;
+        public const float MinWindow = .05f, MaxWindow = 2f, MinBoundary = 1f, MaxBoundary = 15f, MaxHold = .6f, MinGlide = .02f, MaxGlide = .4f;
+        static bool loaded;
+        static float window, boundary, hold, glide;
+        public static int Version { get; private set; } = 1;
+
+        static void Load()
+        {
+            if (loaded) return;
+            loaded = true;
+            window = Mathf.Clamp(PlayerPrefs.GetFloat("avg.window", DefaultWindowSeconds), MinWindow, MaxWindow);
+            boundary = Mathf.Clamp(PlayerPrefs.GetFloat("avg.boundary", DefaultBoundaryDeg), MinBoundary, MaxBoundary);
+            hold = Mathf.Clamp(PlayerPrefs.GetFloat("avg.hold", DefaultHoldTime), 0f, MaxHold);
+            glide = Mathf.Clamp(PlayerPrefs.GetFloat("avg.glide", DefaultGlideTime), MinGlide, MaxGlide);
+        }
+        public static float WindowSeconds { get { Load(); return window; } }
+        public static float BoundaryDeg { get { Load(); return boundary; } }
+        public static float HoldTime { get { Load(); return hold; } }
+        public static float GlideTime { get { Load(); return glide; } }
+
+        // persist false changes the values for this run only (tests use it, so they never touch the saved choice).
+        public static void Set(float windowSeconds, float boundaryDeg, float holdTime, float glideTime, bool persist = true)
+        {
+            loaded = true;
+            window = Mathf.Clamp(windowSeconds, MinWindow, MaxWindow);
+            boundary = Mathf.Clamp(boundaryDeg, MinBoundary, MaxBoundary);
+            hold = Mathf.Clamp(holdTime, 0f, MaxHold);
+            glide = Mathf.Clamp(glideTime, MinGlide, MaxGlide);
+            Version++;
+            if (!persist) return;
+            PlayerPrefs.SetFloat("avg.window", window); PlayerPrefs.SetFloat("avg.boundary", boundary);
+            PlayerPrefs.SetFloat("avg.hold", hold); PlayerPrefs.SetFloat("avg.glide", glide);
+            PlayerPrefs.Save();
+        }
+        // Drops values set with persist false and reads the saved ones again.
+        public static void Reload() { loaded = false; Version++; }
+        public static void ResetDefaults(bool persist = true) => Set(DefaultWindowSeconds, DefaultBoundaryDeg, DefaultHoldTime, DefaultGlideTime, persist);
+        public static string Describe(System.Globalization.CultureInfo c) =>
+            "window_s=" + WindowSeconds.ToString("0.###", c) + "; boundary_deg=" + BoundaryDeg.ToString("0.###", c)
+            + "; hold_s=" + HoldTime.ToString("0.###", c) + "; glide_s=" + GlideTime.ToString("0.###", c);
+    }
+
+    // Rolling average + boundary + hold + glide. Two window kinds:
+    // - WindowSeconds > 0: the average covers the pose samples of the last WindowSeconds. Only fresh samples are
+    //   pushed (fresh = false on render ticks that repeat the last pose), so the window does not depend on the FPS.
+    // - WindowSeconds <= 0: the last WindowSize calls, whatever their timing (the original rule).
     public sealed class WindowBoundaryFilter
     {
         public static int DefaultWindowSize = 100;
+        public float WindowSeconds;
 
         public readonly int WindowSize;
         public float Deadzone;        // Ignore tiny deltas below this (radians for directions, units for points).
@@ -318,8 +370,10 @@ namespace FamilyAdventure.Presentation
         public float BreakawayFactor; // Jump > Boundary * BreakawayFactor starts gliding immediately.
 
         readonly Vector3[] buffer;
+        readonly float[] times;
         int head, count;
         Vector3 sum;
+        float clock;
 
         public bool Initialized { get; private set; }
         public bool IsMoving { get; private set; }
@@ -338,12 +392,14 @@ namespace FamilyAdventure.Presentation
             GlideTime = Mathf.Max(.001f, glideTime);
             BreakawayFactor = Mathf.Max(1.5f, breakawayFactor);
             buffer = new Vector3[WindowSize];
+            times = new float[WindowSize];
         }
 
         public void Reset()
         {
             head = count = 0;
             sum = Vector3.zero;
+            clock = 0f;
             Initialized = false;
             IsMoving = false;
             OutsideTime = 0f;
@@ -356,13 +412,37 @@ namespace FamilyAdventure.Presentation
             if (count == WindowSize) sum -= buffer[head];
             else count++;
             buffer[head] = sample;
+            times[head] = clock;
             sum += sample;
             head = (head + 1) % WindowSize;
             Average = sum / count;
         }
 
+        // Time window: drop samples older than WindowSeconds, always keeping the newest one.
+        void Expire()
+        {
+            if (WindowSeconds <= 0f) return;
+            bool dropped = false;
+            while (count > 1)
+            {
+                int oldest = (head - count + WindowSize) % WindowSize;
+                if (clock - times[oldest] <= WindowSeconds + 1e-5f) break;
+                sum -= buffer[oldest];
+                count--;
+                dropped = true;
+            }
+            if (dropped) Average = sum / count;
+        }
+
+        void Advance(Vector3 sample, float dt, bool fresh)
+        {
+            clock += Mathf.Max(0f, dt);
+            if (fresh) Push(sample);
+            Expire();
+        }
+
         // Filter a 3D unit direction on S^2. Distance/deadzone/boundary are in radians; movement uses Slerp.
-        public Vector3 FilterDirection(Vector3 sample, float dt)
+        public Vector3 FilterDirection(Vector3 sample, float dt, bool fresh = true)
         {
             if (sample.sqrMagnitude < 1e-8f) return Initialized ? Held : Vector3.down;
             Vector3 z = sample.normalized;
@@ -374,7 +454,7 @@ namespace FamilyAdventure.Presentation
                 Held = z;
                 return Held;
             }
-            Push(z);
+            Advance(z, dt, fresh);
             Vector3 target = Average.sqrMagnitude > 1e-8f ? Average.normalized : z;
             float angle = Mathf.Acos(Mathf.Clamp(Vector3.Dot(Held, target), -1f, 1f));
 
@@ -415,7 +495,7 @@ namespace FamilyAdventure.Presentation
         }
 
         // Filter a 3D/2D position. Distance/deadzone/boundary are in sample units; movement uses Lerp.
-        public Vector3 FilterPoint(Vector3 sample, float dt)
+        public Vector3 FilterPoint(Vector3 sample, float dt, bool fresh = true)
         {
             if (!Initialized)
             {
@@ -425,7 +505,7 @@ namespace FamilyAdventure.Presentation
                 Held = sample;
                 return Held;
             }
-            Push(sample);
+            Advance(sample, dt, fresh);
             Vector3 target = Average;
             float dist = (target - Held).magnitude;
 

@@ -153,7 +153,7 @@ namespace FamilyAdventure.Presentation
                 : current == PoseModelKind.BlazePoseHeavy ? PoseModelKind.MoveNet : PoseModelKind.BlazePose;
         }
         // Kalman S2 -> Kalman adaptive -> Kalman + One Euro -> One Euro -> One Euro 2D -> Avg + Batas -> no filter -> Kalman S2.
-        static readonly BoneFilterMode[] FilterCycle =
+        public static readonly BoneFilterMode[] FilterCycle =
         {
             BoneFilterMode.KalmanS2, BoneFilterMode.KalmanSpeed, BoneFilterMode.KalmanEuro, BoneFilterMode.OneEuro,
             BoneFilterMode.OneEuro2D, BoneFilterMode.AvgBoundary, BoneFilterMode.Raw,

@@ -203,6 +203,7 @@ namespace FamilyAdventure.PlayTests
         [UnityTest] public IEnumerator BoneFilters_JitterAndLatencyTable()
         {
             var previous = PoseAvatar3D.Filter;
+            AvgBoundarySettings.ResetDefaults(persist: false); // the default Avg + Batas numbers, not the saved ones
             canvasGo = new GameObject("CompareCanvas", typeof(RectTransform), typeof(Canvas), typeof(UnityEngine.UI.CanvasScaler));
             canvasGo.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
             avatar = PoseAvatar3D.Create(canvasGo.transform);
@@ -239,6 +240,7 @@ namespace FamilyAdventure.PlayTests
             }
             finally
             {
+                AvgBoundarySettings.Reload();
                 PoseAvatar3D.Filter = previous;
                 Object.Destroy(canvasGo);
             }
