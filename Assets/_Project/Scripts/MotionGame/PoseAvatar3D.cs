@@ -921,15 +921,17 @@ namespace FamilyAdventure.Presentation
         // distance from the camera: use them (with dead zones) for body/head turn, palm facing and foot direction.
         // K3 per pose sample: bone direction from world landmarks -> predict -> gated update with K2 noise.
         // One Euro on the 3D bone direction (per component, then normalised): the classic baseline on the same data.
-        const float BoneEuroMinCutoff = 1.2f, BoneEuroBeta = .5f;
+        // Static (not const) so the tuning test can sweep them; the filters read them on every sample.
+        public static float BoneEuroMinCutoff = 1.2f, BoneEuroBeta = .5f;
         // Kalman -> One Euro cascade: the One Euro smooths the Kalman output more when still (low min cutoff) and
         // opens up quickly when the bone moves (high beta), to cut Kalman's still jitter without its lag.
-        const float CascadeEuroMinCutoff = .8f, CascadeEuroBeta = 2f;
+        public static float CascadeEuroMinCutoff = .8f, CascadeEuroBeta = 2f;
         // Kalman with speed-driven process noise: a 10x lower base Q (smoother when still), raised by the larger of
         // the NIS scale and 1 + (speed / SpeedQRef)^2, where speed is the filter's own angular speed estimate. NIS
         // only jumps at the start of a move and falls once the filter catches up; the speed stays high while the
         // bone keeps moving, so Q does not drop mid-move.
-        const double SpeedQBase = .03, SpeedQRef = .5, SpeedQMaxScale = 2000;
+        public static double SpeedQBase = .03;
+        const double SpeedQRef = .5, SpeedQMaxScale = 2000;
         // Copies the Avg + Batas settings into every WindowBoundaryFilter. Bone boundaries are angles; torso and head
         // bones get a slightly tighter boundary and a slower hold/glide (they are longer and steadier). Screen joints use
         // the same setting scaled to screen units (4.5 deg ~ .015). The deadzone is a fixed share of the boundary.
@@ -996,6 +998,7 @@ namespace FamilyAdventure.Presentation
                     for (int c = 0; c < 3; c++)
                     {
                         var e = boneEuro[b * 3 + c];
+                        e.MinCutoff = BoneEuroMinCutoff; e.Beta = BoneEuroBeta;
                         if (restart) e.Reset();
                         f[c] = e.Filter(z[c], timestamp);
                     }
@@ -1030,6 +1033,7 @@ namespace FamilyAdventure.Presentation
                     for (int c = 0; c < 3; c++)
                     {
                         var e = boneEuroCascade[b * 3 + c];
+                        e.MinCutoff = CascadeEuroMinCutoff; e.Beta = CascadeEuroBeta;
                         if (restart) e.Reset();
                         f[c] = e.Filter(kf.D[c], timestamp);
                     }

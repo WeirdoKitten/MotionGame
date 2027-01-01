@@ -213,6 +213,192 @@ namespace FamilyAdventure.PlayTests
             lagOut = HasOutput(m) ? (float)(behindOut / n) / speed : -1f; lagDrawn = (float)(behindDrawn / n) / speed;
         }
 
+        // Signed angle of the left forearm in the xy plane, in degrees (0 = out sideways, + = up).
+        static float ForeAngle(Vector3 d) => Mathf.Atan2(d.y, -d.x) * Mathf.Rad2Deg;
+
+        // Still arms with noise: RMS angle (deg) of boneOut to the true direction over the 4 arm bones, 5 seeds.
+        float StillArms(Mode m)
+        {
+            double sq = 0; int n = 0;
+            var truth = TrueLimbs(0f);
+            for (int seed = 1; seed <= 5; seed++)
+            {
+                Prepare(m, seed);
+                for (int f = 0; f < 60 * 8; f++)
+                {
+                    if (f % FramesPerSample == 0) { Fill(0f, 1f); t += .08f; }
+                    avatar.ApplyPose(pose, t, Dt);
+                    if (f < 60 * 2) continue;
+                    for (int b = 0; b < 4; b++) { float e = Vector3.Angle(avatar.BoneOutput(b), truth[b]); sq += e * e; n++; }
+                }
+            }
+            return Mathf.Sqrt((float)(sq / n));
+        }
+
+        // Noisy forearm swinging amp*sin(2 pi f t) (deg). Fits out = a sin + b cos + c over whole cycles after the first:
+        // lag (s) = phase delay / (2 pi f), gain = fitted amplitude / amp. 5 seeds averaged.
+        void Swing(Mode m, float amp, float freq, int cycles, out float lag, out float gain)
+        {
+            double sumLag = 0, sumGain = 0;
+            float period = 1f / freq, w = 2f * Mathf.PI * freq;
+            int settle = Mathf.RoundToInt(period * 60), frames = settle + Mathf.RoundToInt(cycles * period * 60);
+            for (int seed = 1; seed <= 5; seed++)
+            {
+                Prepare(m, 200 + seed);
+                for (int f = 0; f < 120; f++) { if (f % FramesPerSample == 0) { Fill(0f, 1f); t += .08f; } avatar.ApplyPose(pose, t, Dt); }
+                double ss = 0, sc = 0, s1 = 0, cc = 0, s1c = 0, s1s = 0, sy = 0, sys = 0, syc = 0; int n = 0;
+                for (int f = 0; f < frames; f++)
+                {
+                    if (f % FramesPerSample == 0) { Fill(amp * Mathf.Sin(w * f * Dt), 1f); t += .08f; }
+                    avatar.ApplyPose(pose, t, Dt);
+                    if (f < settle) continue;
+                    double time = (f + 1) * Dt, sn = System.Math.Sin(w * time), cs = System.Math.Cos(w * time);
+                    double y = ForeAngle(avatar.BoneOutput(PoseAvatar3D.BoneLForearm));
+                    ss += sn * sn; sc += sn * cs; cc += cs * cs; s1s += sn; s1c += cs; s1 += 1; sy += y; sys += y * sn; syc += y * cs; n++;
+                }
+                // Least squares for [a b c] on [sin cos 1].
+                var A = new double[3, 4] { { ss, sc, s1s, sys }, { sc, cc, s1c, syc }, { s1s, s1c, s1, sy } };
+                for (int i = 0; i < 3; i++)
+                {
+                    int piv = i; for (int r = i + 1; r < 3; r++) if (System.Math.Abs(A[r, i]) > System.Math.Abs(A[piv, i])) piv = r;
+                    for (int k = 0; k < 4; k++) { var tmp = A[i, k]; A[i, k] = A[piv, k]; A[piv, k] = tmp; }
+                    for (int r = 0; r < 3; r++) if (r != i) { double fct = A[r, i] / A[i, i]; for (int k = 0; k < 4; k++) A[r, k] -= fct * A[i, k]; }
+                }
+                double a = A[0, 3] / A[0, 0], b = A[1, 3] / A[1, 1];
+                sumLag += System.Math.Atan2(-b, a) / w; sumGain += System.Math.Sqrt(a * a + b * b) / amp;
+            }
+            lag = (float)(sumLag / 5); gain = (float)(sumGain / 5);
+        }
+
+        // Clean forearm turning at 90 deg/s from 0 to 45 deg, then stopping: largest overshoot past 45 deg (deg).
+        float StopOvershoot(Mode m)
+        {
+            Prepare(m, 1);
+            Fill(0f, 0f);
+            for (int f = 0; f < 120; f++) { if (f % FramesPerSample == 0) t += .08f; avatar.ApplyPose(pose, t, Dt); }
+            float worst = 0f;
+            for (int f = 0; f < 30 + 120; f++)
+            {
+                if (f % FramesPerSample == 0) { Fill(Mathf.Min(45f, f * Dt * 90f), 0f); t += .08f; }
+                avatar.ApplyPose(pose, t, Dt);
+                worst = Mathf.Max(worst, ForeAngle(avatar.BoneOutput(PoseAvatar3D.BoneLForearm)) - 45f);
+            }
+            return worst;
+        }
+
+        struct Candidate { public string family, label; public Mode mode; public System.Action apply; }
+        struct Result { public Candidate c; public float jitter, lagA, lagB, gainA, over; public float Added => Mathf.Max(lagA, lagB); }
+
+        // Fair comparison: every filter is tuned on a parameter grid, and for each lag budget the setting with the
+        // least still jitter whose added lag (vs raw, on swings A and B like the proposal's, the larger one) stays within
+        // the budget wins. A steady ramp is not used: Kalman's constant-velocity model follows it with no lag at all.
+        // Measured at boneOut (before the rig) on the 4 arm bones. Full grid and the winners go to the log and to
+        // bone_filter_tuned.txt.
+        [UnityTest, Timeout(1800000)] public IEnumerator BoneFilters_TunedAtEqualLag()
+        {
+            var previous = PoseAvatar3D.Filter;
+            float euroMin = PoseAvatar3D.BoneEuroMinCutoff, euroBeta = PoseAvatar3D.BoneEuroBeta;
+            float casMin = PoseAvatar3D.CascadeEuroMinCutoff, casBeta = PoseAvatar3D.CascadeEuroBeta;
+            double kq = SphereKalman.DefaultProcessNoise, sq = PoseAvatar3D.SpeedQBase;
+            System.Action restore = () =>
+            {
+                PoseAvatar3D.BoneEuroMinCutoff = euroMin; PoseAvatar3D.BoneEuroBeta = euroBeta;
+                PoseAvatar3D.CascadeEuroMinCutoff = casMin; PoseAvatar3D.CascadeEuroBeta = casBeta;
+                SphereKalman.DefaultProcessNoise = kq; PoseAvatar3D.SpeedQBase = sq;
+            };
+            PoseAvatar3D.LagCapSeconds = 0f;
+            canvasGo = new GameObject("TuneCanvas", typeof(RectTransform), typeof(Canvas), typeof(UnityEngine.UI.CanvasScaler));
+            canvasGo.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
+            avatar = PoseAvatar3D.Create(canvasGo.transform);
+            avatar.SetCharacter(AvatarCharacter.Kid);
+            pose = new PoseResult();
+            var rows = new List<string>();
+            try
+            {
+                yield return null;
+                var rect = ((RectTransform)canvasGo.transform).rect;
+                if (rect.height > 1f) aspect = rect.width / rect.height;
+
+                var raw = new Mode { filter = BoneFilterMode.Raw };
+                float rawJitter = StillArms(raw);
+                Swing(raw, 40f, .5f, 2, out float rawA, out float rawGainA);
+                Swing(raw, 20f, .1f, 1, out float rawB, out _);
+                rows.Add($"Tanpa filter: jitter {rawJitter:0.00} deg; lag mentah ayunan A {rawA * 1000f:0} ms, ayunan B {rawB * 1000f:0} ms; amplitudo A {rawGainA * 100f:0}%");
+                rows.Add("(ayunan A = +-40 deg 0,5 Hz; ayunan B = +-20 deg 0,1 Hz; lag tambahan = lag filter - lag mentah; amplitudo = ayunan A yang tampil; kebablasan = lewat target saat lengan berhenti)");
+
+                var list = new List<Candidate>();
+                var euroMode = new Mode { filter = BoneFilterMode.OneEuro };
+                foreach (float fmin in new[] { .05f, .1f, .2f, .4f, .8f, 1.6f, 3.2f })
+                    foreach (float beta in new[] { .25f, .5f, 1f, 2f, 4f, 8f, 16f })
+                    {
+                        float a = fmin, b = beta;
+                        list.Add(new Candidate { family = "One Euro", label = $"fmin {a:0.##} beta {b:0.##}", mode = euroMode,
+                            apply = () => { PoseAvatar3D.BoneEuroMinCutoff = a; PoseAvatar3D.BoneEuroBeta = b; } });
+                    }
+                var kalMode = new Mode { filter = BoneFilterMode.KalmanS2, calibrate = true };
+                foreach (double q in new[] { .001, .003, .01, .03, .1, .3, 1, 3, 10, 30, 100 })
+                {
+                    double a = q;
+                    list.Add(new Candidate { family = "Kalman S2", label = $"q {a:0.###}", mode = kalMode, apply = () => SphereKalman.DefaultProcessNoise = a });
+                }
+                var speedMode = new Mode { filter = BoneFilterMode.KalmanSpeed, calibrate = true };
+                foreach (double q in new[] { .0003, .001, .003, .01, .03, .1, .3, 1 })
+                {
+                    double a = q;
+                    list.Add(new Candidate { family = "Kalman adaptif", label = $"qbase {a:0.####}", mode = speedMode, apply = () => PoseAvatar3D.SpeedQBase = a });
+                }
+                var casMode = new Mode { filter = BoneFilterMode.KalmanEuro, calibrate = true };
+                foreach (double q in new[] { .1, .3, 1, 3, 10, 30 })
+                    foreach (float fmin in new[] { .2f, .5f, 1.2f, 3f })
+                        foreach (float beta in new[] { .5f, 2f, 8f })
+                        {
+                            double a = q; float b = fmin, c = beta;
+                            list.Add(new Candidate { family = "Kalman + Euro", label = $"q {a:0.#} fmin {b:0.#} beta {c:0.#}", mode = casMode,
+                                apply = () => { SphereKalman.DefaultProcessNoise = a; PoseAvatar3D.CascadeEuroMinCutoff = b; PoseAvatar3D.CascadeEuroBeta = c; } });
+                        }
+
+                var results = new List<Result>();
+                rows.Add("");
+                rows.Add("SEMUA SETELAN: keluarga | parameter | jitter diam (deg) | lag tambahan A / B (ms) | amplitudo A | kebablasan (deg)");
+                foreach (var c in list)
+                {
+                    restore(); c.apply();
+                    var r = new Result { c = c, jitter = StillArms(c.mode) };
+                    Swing(c.mode, 40f, .5f, 2, out float la, out float ga);
+                    Swing(c.mode, 20f, .1f, 1, out float lb, out _);
+                    r.lagA = la - rawA; r.lagB = lb - rawB; r.gainA = ga; r.over = StopOvershoot(c.mode);
+                    results.Add(r);
+                    rows.Add($"{c.family,-14} | {c.label,-26} | {r.jitter,5:0.00} | {r.lagA * 1000f,5:0} / {r.lagB * 1000f,5:0} | {r.gainA * 100f,4:0}% | {r.over,5:0.0}");
+                    yield return null;
+                }
+
+                var summary = new List<string> { "", "TERBAIK PER BATAS LAG (jitter terkecil dengan lag tambahan <= batas):" };
+                foreach (float budget in new[] { .075f, .1f, .125f })
+                {
+                    summary.Add($"-- batas {budget * 1000f:0} ms --");
+                    foreach (var fam in new[] { "One Euro", "Kalman S2", "Kalman adaptif", "Kalman + Euro" })
+                    {
+                        Result? best = null;
+                        foreach (var r in results)
+                            if (r.c.family == fam && r.Added <= budget && (best == null || r.jitter < best.Value.jitter)) best = r;
+                        summary.Add(best == null
+                            ? $"{fam,-14} | tidak ada setelan yang lolos"
+                            : $"{fam,-14} | {best.Value.c.label,-26} | jitter {best.Value.jitter:0.00} deg ({100f * (1f - best.Value.jitter / rawJitter):0}% di bawah mentah) | lag A +{best.Value.lagA * 1000f:0} / B +{best.Value.lagB * 1000f:0} ms | amplitudo A {best.Value.gainA * 100f:0}% | kebablasan {best.Value.over:0.0} deg");
+                    }
+                }
+                rows.InsertRange(1, summary);
+                Debug.Log("Bone filters tuned at equal lag (4 arm bones, boneOut, 12.5 Hz, 5 seeds):\n" + string.Join("\n", rows));
+                File.WriteAllText(Path.Combine(Application.temporaryCachePath, "bone_filter_tuned.txt"), string.Join("\n", rows));
+            }
+            finally
+            {
+                restore();
+                PoseAvatar3D.Filter = previous;
+                Object.Destroy(canvasGo);
+            }
+            yield return null;
+        }
+
         [UnityTest] public IEnumerator BoneFilters_JitterAndLatencyTable()
         {
             var previous = PoseAvatar3D.Filter;
