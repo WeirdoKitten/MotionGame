@@ -20,7 +20,7 @@ tambahan lag, dan uji Wilcoxon.
    ```
 
    Pilihan:
-   - `--primary seragam|berarah|lunak|ambang` (bawaan: `seragam`) menentukan perbandingan dengan One Euro asli yang
+   - `--primary seragam|berarah|lunak|ambang` (bawaan: `ambang`, metode usulan) menentukan perbandingan dengan One Euro asli yang
      dijadikan hipotesis utama. Perbandingan lainnya tetap dihitung dan ditandai sebagai eksploratif.
    - `--quick` memakai grid parameter kecil, untuk cek cepat saja.
 3. Hasilnya ada di `hasil/`:

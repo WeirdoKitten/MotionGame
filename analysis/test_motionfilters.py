@@ -139,7 +139,7 @@ class EndToEndTests(unittest.TestCase):
             with open(os.path.join(out, "summary.md"), encoding="utf-8") as f:
                 summary = f.read()
             self.assertIn("## Batas lag 125 ms", summary)
-            self.assertIn("One Euro seragam vs One Euro asli **(utama)**", summary)
+            self.assertIn("One Euro ambang lunak vs One Euro asli **(utama)**", summary)
             self.assertIn("One Euro berarah lunak vs One Euro seragam", summary)
             self.assertIn("One Euro ambang lunak vs One Euro berarah", summary)
             with open(os.path.join(out, "selected.csv")) as f:

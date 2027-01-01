@@ -75,6 +75,7 @@ namespace FamilyAdventure.PlayTests
         struct Scenario { public int orientation; public float rho; public string Label => $"{orientation} deg, " + (rho > 0 ? $"berkorelasi {rho:0.0}" : "tidak berkorelasi"); }
 
         System.Random rng;
+        int seedFrom = 1, seedTo = Seeds; // which seeds Still and Swing average over
         float Gauss()
         {
             double u = 1 - rng.NextDouble(), v = rng.NextDouble();
@@ -115,7 +116,7 @@ namespace FamilyAdventure.PlayTests
         float Still(Scenario s, Family f, float fmin, float beta, float k, float g = 0, float lam = 0)
         {
             double sq = 0; int n = 0; Vector3 truth = Base(s.orientation);
-            for (int seed = 1; seed <= Seeds; seed++)
+            for (int seed = seedFrom; seed <= seedTo; seed++)
             {
                 rng = new System.Random(seed * 7919 + s.orientation * 31 + (int)(s.rho * 10));
                 var filter = new Filter(f, fmin, beta, k, Calibrate(s.rho), g, lam);
@@ -157,7 +158,7 @@ namespace FamilyAdventure.PlayTests
             // At 0 deg the horizontal swings go forward from the side: centre amp, starting at 0.
             bool fromSide = !vertical && s.orientation == 0;
             double sumLag = 0, sumGain = 0;
-            for (int seed = 1; seed <= Seeds; seed++)
+            for (int seed = seedFrom; seed <= seedTo; seed++)
             {
                 rng = new System.Random(seed * 104729 + s.orientation * 17 + (vertical ? 3 : 5) + (int)(freq * 100) + (int)(s.rho * 10));
                 var filter = new Filter(f, fmin, beta, k, Calibrate(s.rho), g, lam);
@@ -174,7 +175,8 @@ namespace FamilyAdventure.PlayTests
                 double d = pt - po; while (d > System.Math.PI) d -= 2 * System.Math.PI; while (d < -System.Math.PI) d += 2 * System.Math.PI;
                 sumLag += d / w; sumGain += ao / at;
             }
-            lag = (float)(sumLag / Seeds); gain = (float)(sumGain / Seeds);
+            int count = seedTo - seedFrom + 1;
+            lag = (float)(sumLag / count); gain = (float)(sumGain / count);
         }
 
         struct Result
@@ -387,6 +389,109 @@ namespace FamilyAdventure.PlayTests
             Debug.Log(text);
             File.WriteAllText(Path.Combine(Application.temporaryCachePath, "bone_filter_soft_threshold.txt"), text);
             Assert.That(sanity, Is.Empty, string.Join("\n", sanity));
+        }
+
+        // Fair comparison: every filter's setting is chosen on seeds 1-10 and judged on seeds 11-20, so a filter with
+        // more settings to pick from (ambang lunak) gains nothing from the choice itself. Filters: asli, seragam,
+        // berarah and ambang lunak (lambda {0..1} x gamma {0, 1}; seragam = g0 L0 and berarah = g1 L1 exactly).
+        // Reports the judged jitter and lag per scenario and budget, plus the mean over the six scenarios with the
+        // spread over the judging seeds. Writes bone_filter_fair.txt.
+        [Test, Timeout(3600000)] public void FairComparison_ChosenOnHalfJudgedOnOtherHalf()
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            var scenarios = new List<Scenario>();
+            foreach (float rho in new[] { 0f, .6f }) foreach (int deg in new[] { 0, 45, 80 }) scenarios.Add(new Scenario { orientation = deg, rho = rho });
+            string[] names = { "asli", "seragam", "berarah", "ambang lunak" };
+            bool Member(string name, Family f, float g, float lam) => name switch
+            {
+                "asli" => f == Family.Original,
+                "seragam" => f == Family.SoftThreshold && g == 0 && lam == 0,
+                "berarah" => f == Family.SoftThreshold && g == 1 && lam == 1,
+                _ => f == Family.SoftThreshold,
+            };
+            var lines = new List<string>
+            {
+                "Perbandingan adil: setelan dipilih pada seed 1-10, dinilai pada seed 11-20 (noise 4/4/10 mm, 12,5 Hz).",
+                "Jitter saat diam (deg) dan lag tambahan (ms) pada seed penilaian. '-' = tidak ada setelan yang lolos batas lag saat pemilihan.",
+                "",
+            };
+            // budget -> filter -> per-scenario judged jitter
+            var judged = new Dictionary<float, Dictionary<string, List<float>>>();
+            var perSeed = new Dictionary<float, Dictionary<string, List<float>>>(); // mean over scenarios, per judging seed
+            foreach (float b in Budgets)
+            {
+                judged[b] = names.ToDictionary(n => n, n => new List<float>());
+                perSeed[b] = names.ToDictionary(n => n, n => Enumerable.Repeat(0f, 10).ToList());
+            }
+            foreach (var s in scenarios)
+            {
+                seedFrom = 1; seedTo = 10;
+                var results = new List<Result>();
+                foreach (float fmin in Fmins)
+                    foreach (float beta in Betas)
+                    {
+                        results.Add(Measure(s, Family.Original, fmin, beta, 1f));
+                        foreach (float g in new[] { 0f, 1f })
+                            foreach (float lam in Lambdas)
+                                results.Add(Measure(s, Family.SoftThreshold, fmin, beta, 1f, g, lam));
+                    }
+                lines.Add($"== {s.Label} ==");
+                foreach (float budget in Budgets)
+                {
+                    var line = $"  batas {budget * 1000:0} ms";
+                    foreach (var name in names)
+                    {
+                        var ok = results.Where(r => Member(name, r.family, r.g, r.lam) && r.Lag <= budget).OrderBy(r => r.jitter).ToList();
+                        if (ok.Count == 0) { line += $" | {name} -"; judged[budget][name].Add(float.NaN); continue; }
+                        var pick = ok[0];
+                        seedFrom = 11; seedTo = 20;
+                        var test = Measure(s, pick.family, pick.fmin, pick.beta, 1f, pick.g, pick.lam);
+                        for (int seed = 11; seed <= 20; seed++)
+                        {
+                            seedFrom = seedTo = seed;
+                            perSeed[budget][name][seed - 11] += Still(s, pick.family, pick.fmin, pick.beta, 1f, pick.g, pick.lam) / scenarios.Count;
+                        }
+                        seedFrom = 1; seedTo = 10;
+                        judged[budget][name].Add(test.jitter);
+                        line += string.Format(inv, " | {0} {1:0.00} ({2:0} ms", name, test.jitter, test.Lag * 1000);
+                        if (name == "ambang lunak") line += string.Format(inv, ", g={0} L={1}", pick.g, pick.lam);
+                        line += ")";
+                    }
+                    lines.Add(line);
+                }
+                lines.Add("");
+            }
+            lines.Add("RATA-RATA 6 SKENARIO (jitter deg; [min; maks] rata-rata per seed penilaian) dan penurunan terhadap asli / seragam:");
+            var sanity = new List<string>();
+            foreach (float budget in Budgets)
+            {
+                var line = $"  batas {budget * 1000:0} ms";
+                var mean = new Dictionary<string, float>();
+                foreach (var name in names)
+                {
+                    var xs = judged[budget][name];
+                    if (xs.Any(float.IsNaN)) { line += $" | {name} - (tidak lolos di semua skenario)"; continue; }
+                    mean[name] = xs.Average();
+                    var seeds = perSeed[budget][name];
+                    line += string.Format(inv, " | {0} {1:0.00} [{2:0.00}; {3:0.00}]", name, mean[name], seeds.Min(), seeds.Max());
+                }
+                foreach (var name in new[] { "seragam", "berarah", "ambang lunak" })
+                {
+                    if (!mean.ContainsKey(name)) continue;
+                    if (mean.ContainsKey("asli")) line += string.Format(inv, " | {0} vs asli {1:0}%", name, 100f * (1f - mean[name] / mean["asli"]));
+                    if (name != "seragam" && mean.ContainsKey("seragam")) line += string.Format(inv, " | {0} vs seragam {1:0}%", name, 100f * (1f - mean[name] / mean["seragam"]));
+                    // Seeds where the filter beats seragam (paired by judging seed).
+                    if (name != "seragam" && mean.ContainsKey("seragam"))
+                        line += $" ({Enumerable.Range(0, 10).Count(i => perSeed[budget][name][i] < perSeed[budget]["seragam"][i])}/10 seed lebih halus)";
+                }
+                lines.Add(line);
+                if (mean.ContainsKey("asli") && mean.ContainsKey("seragam") && !(mean["seragam"] > 0)) sanity.Add("bad numbers");
+            }
+            seedFrom = 1; seedTo = Seeds;
+            var text = string.Join("\n", lines);
+            Debug.Log(text);
+            File.WriteAllText(Path.Combine(Application.temporaryCachePath, "bone_filter_fair.txt"), text);
+            Assert.That(sanity, Is.Empty);
         }
     }
 }

@@ -148,7 +148,7 @@ Spesifikasi sumber: `docs/motion/` (GDD Star Catch, Follow the Line, Avoid the R
     dicetak ke Console (`[BoneFilter] ...`, σ per sumbu dan rasio eigen). Tanpa world landmarks (MoveNet) atau
     di mode One Euro 2D, rig kembali ke jalur layar 2D. Nilai Q dan gate disetel lewat simulasi sintetis, belum
     dengan rekaman nyata.
-    Filter bawaan sejak studi kelayakan sintetis: **One Euro seragam** (fmin 0,4, beta 8, k 1), yang paling konsisten unggul pada tambahan lag 100–125 ms (`BoneFilterFeasibilityTests`).
+    Filter bawaan (metode TA): **One Euro ambang lunak** (fmin 0,4, beta 8, k 1, λ 0,75), yang pada studi kelayakan sintetis paling halus pada tambahan lag 100–125 ms (`SoftThreshold_FeasibilityTable`).
     Tombol Filter (urutan): **Kalman S²** → **Kalman S² adaptif** → **Kalman S² + Euro** → **One Euro asli** →
     **One Euro singgung** → **One Euro seragam** → **One Euro berarah** → **One Euro berarah lunak** → **One Euro ambang lunak** → **One Euro 2D** → **Avg + Batas** → **Tanpa filter**.
     - *One Euro asli* (`OneEuro`): One Euro per komponen x/y/z arah tulang, lalu dinormalisasi (min cutoff 1,2, beta 0,5).
@@ -163,7 +163,7 @@ Spesifikasi sumber: `docs/motion/` (GDD Star Catch, Follow the Line, Avoid the R
       `SphereEuroGamma` (bawaan 0,5). γ = 0 sama persis dengan seragam, dan γ = 1 membagi batas dasar seperti berarah.
       Ambang kecepatan memakai σ_rata, supaya gerakan nyata ke arah kedalaman tidak terlambat diikuti.
     - *One Euro ambang lunak* (`OneEuroSoftThreshold`): batas dasar seperti seragam, ambang kecepatan per sumbu
-      σ_rata·(σ_i/σ_rata)^λ dengan `SphereEuroLambda` (bawaan 0,5). λ = 0 memakai σ_rata (seragam), λ = 1 memakai σ_i.
+      σ_rata·(σ_i/σ_rata)^λ dengan `SphereEuroLambda` (bawaan 0,75). λ = 0 memakai σ_rata (seragam), λ = 1 memakai σ_i.
       Studi `SoftDirectional_FeasibilityTable` menunjukkan pembagian batas dasar (γ) tidak membantu; keuntungan dan
       kerugian berarah datang dari ambang kecepatan, yang diatur varian ini (`SoftThreshold_FeasibilityTable`).
     - *Kalman S² adaptif* (`KalmanSpeed`): Q dasar 10× lebih kecil (0,03, lebih halus saat diam), dinaikkan oleh

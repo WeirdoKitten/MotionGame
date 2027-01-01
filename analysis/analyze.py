@@ -429,7 +429,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("data", help="folder with the research CSV files")
     ap.add_argument("--out", default="results", help="output folder (default: results)")
-    ap.add_argument("--primary", default="seragam", choices=("seragam", "berarah", "lunak", "ambang"),
+    ap.add_argument("--primary", default="ambang", choices=("seragam", "berarah", "lunak", "ambang"),
                     help="filter of the main hypothesis, tested against One Euro asli (default: berarah)")
     ap.add_argument("--quick", action="store_true", help="small parameter grid (for a fast check)")
     args = ap.parse_args(argv)

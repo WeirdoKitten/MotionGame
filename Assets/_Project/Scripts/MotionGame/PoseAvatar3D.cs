@@ -185,9 +185,9 @@ namespace FamilyAdventure.Presentation
 
         // Uncertainty-aware bone filter (K1-K3, see BoneDirectionFilter.cs): one SphereKalman per limb bone,
         // driven by BlazePose world landmarks. Upper arm, forearm, thigh, shin for the left then right side.
-        // Default: One Euro with the calibrated noise threshold (uniform), the most consistent winner of the synthetic
-        // feasibility study at 100-125 ms of added lag (BoneFilterFeasibilityTests). Kalman S² stays selectable.
-        public static BoneFilterMode Filter = BoneFilterMode.OneEuroUniform;
+        // Default: the thesis method, One Euro with the soft speed threshold (lambda 0.75), quieter than the original
+        // and the uniform One Euro at 100-125 ms of added lag in SoftThreshold_FeasibilityTable. Others stay selectable.
+        public static BoneFilterMode Filter = BoneFilterMode.OneEuroSoftThreshold;
         // Bones 0-7 are limbs. Bones 8-11 are "virtual" bones that give the torso and head their full orientation:
         // up (hips -> shoulders, shoulders -> ears) and right (left -> right shoulder, left -> right ear). Each end is
         // the midpoint of one or two joints, so the same K1-K3 filter handles them.
@@ -963,7 +963,7 @@ namespace FamilyAdventure.Presentation
         // OneEuroSoft: how much of the noise ratio splits the base cutoff (0 = uniform, 1 = directional).
         public static float SphereEuroGamma = .5f;
         // OneEuroSoftThreshold: base cutoff as uniform (gamma 0), speed threshold s_mean (s_i/s_mean)^lambda per axis.
-        public static float SphereEuroLambda = .5f;
+        public static float SphereEuroLambda = .75f;
         public static bool IsSphereEuro(BoneFilterMode m) => m == BoneFilterMode.OneEuroTangent || m == BoneFilterMode.OneEuroUniform || m == BoneFilterMode.OneEuroDirectional || m == BoneFilterMode.OneEuroSoft || m == BoneFilterMode.OneEuroSoftThreshold;
         public DirectionalOneEuro BoneSphereEuro(int bone) => boneSphereEuro[bone];
         // Kalman with speed-driven process noise: a 10x lower base Q (smoother when still), raised by the larger of
