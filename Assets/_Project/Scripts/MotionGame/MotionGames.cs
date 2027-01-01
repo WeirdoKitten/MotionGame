@@ -152,11 +152,11 @@ namespace FamilyAdventure.Presentation
                 : current == PoseModelKind.BlazePoseFull ? PoseModelKind.BlazePoseHeavy
                 : current == PoseModelKind.BlazePoseHeavy ? PoseModelKind.MoveNet : PoseModelKind.BlazePose;
         }
-        // Kalman S2 -> Kalman adaptive -> Kalman + One Euro -> One Euro -> One Euro 2D -> Avg + Batas -> no filter -> Kalman S2.
+        // Kalman S2 -> Kalman adaptive -> Kalman + One Euro -> One Euro -> directional One Euro -> uniform One Euro -> One Euro 2D -> Avg + Batas -> no filter -> Kalman S2.
         public static readonly BoneFilterMode[] FilterCycle =
         {
             BoneFilterMode.KalmanS2, BoneFilterMode.KalmanSpeed, BoneFilterMode.KalmanEuro, BoneFilterMode.OneEuro,
-            BoneFilterMode.OneEuro2D, BoneFilterMode.AvgBoundary, BoneFilterMode.Raw,
+            BoneFilterMode.DirectionalOneEuro, BoneFilterMode.UniformOneEuro, BoneFilterMode.OneEuro2D, BoneFilterMode.AvgBoundary, BoneFilterMode.Raw,
         };
         public static void CycleFilter() =>
             PoseAvatar3D.Filter = FilterCycle[(System.Array.IndexOf(FilterCycle, PoseAvatar3D.Filter) + 1) % FilterCycle.Length];
@@ -165,6 +165,8 @@ namespace FamilyAdventure.Presentation
             BoneFilterMode.KalmanS2 => "Filter: Kalman S\u00b2",
             BoneFilterMode.AvgBoundary => "Filter: Avg + Batas",
             BoneFilterMode.OneEuro => "Filter: One Euro",
+            BoneFilterMode.DirectionalOneEuro => "Filter: Euro berarah",
+            BoneFilterMode.UniformOneEuro => "Filter: Euro seragam",
             BoneFilterMode.OneEuro2D => "Filter: One Euro 2D",
             BoneFilterMode.KalmanEuro => "Filter: Kalman S\u00b2 + Euro",
             BoneFilterMode.KalmanSpeed => "Filter: Kalman S\u00b2 adaptif",

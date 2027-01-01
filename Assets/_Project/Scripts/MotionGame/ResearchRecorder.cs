@@ -65,6 +65,9 @@ namespace FamilyAdventure.Presentation
             writer.WriteLine("# app=" + Application.version + "; unity=" + Application.unityVersion);
             writer.WriteLine("# model=" + model + "; filter=" + PoseAvatar3D.Filter + "; character=" + CharacterSwitcher.Name + "; avatar=" + (avatar is PoseAvatar3D ? "3D" : "2D")
                 + "; pose_interval_s=" + MotionSensor.PoseInterval.ToString(Inv));
+            if (PoseAvatar3D.Filter == BoneFilterMode.DirectionalOneEuro || PoseAvatar3D.Filter == BoneFilterMode.UniformOneEuro)
+                writer.WriteLine("# one_euro_s2: min_cutoff_hz=" + SphereOneEuro.DefaultMinCutoff.ToString(Inv) + "; beta=" + SphereOneEuro.DefaultBeta.ToString(Inv)
+                    + "; derivative_cutoff_hz=" + SphereOneEuro.DerivativeCutoff.ToString(Inv) + "; noise_gain=" + SphereOneEuro.NoiseGain.ToString(Inv));
             if (PoseAvatar3D.Filter == BoneFilterMode.AvgBoundary) writer.WriteLine("# avg_boundary: " + AvgBoundarySettings.Describe(Inv));
             writer.WriteLine("# units: t = seconds since start (end of the model run); *_u,*_v = mirrored screen 0..1 (v up); *_z = relative image depth;");
             writer.WriteLine("#        *_wx,*_wy,*_wz = world landmarks in metres, hip-centred, mirrored (x right, y up, z negative = closer);");

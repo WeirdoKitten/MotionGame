@@ -223,10 +223,11 @@ namespace FamilyAdventure.Presentation
         public BoneNoise Noise(int bone) => boneNoise[bone];
         public SphereKalman BoneKalman(int bone) => boneFilter[bone];
         public Vector3 BoneDirection(int bone) => boneDisplay[bone];
-        // Filter output for each bone in the active mode (Kalman S², One Euro on the 3D direction, or raw), before
+        // Filter output for each bone in the active mode (Kalman S², One Euro variants on the 3D direction, or raw), before
         // display smoothing. This is what the research CSV records.
         readonly Vector3[] boneOut = new Vector3[BoneCount];
         readonly OneEuroFilter[] boneEuro = new OneEuroFilter[BoneCount * 3];
+        readonly SphereOneEuro[] boneSphereEuro = new SphereOneEuro[BoneCount];
         readonly WindowBoundaryFilter[] boneAvg = new WindowBoundaryFilter[BoneCount];
         readonly Vector3[] boneRawDir = new Vector3[BoneCount];
         readonly bool[] boneHasRaw = new bool[BoneCount];
@@ -372,6 +373,7 @@ namespace FamilyAdventure.Presentation
                 {
                     boneFilter[b] = new SphereKalman();
                     boneNoise[b] = new BoneNoise();
+                    boneSphereEuro[b] = new SphereOneEuro();
                     for (int c = 0; c < 3; c++) boneEuro[b * 3 + c] = new OneEuroFilter(BoneEuroMinCutoff, BoneEuroBeta, 1f);
                     for (int c = 0; c < 3; c++) boneEuroCascade[b * 3 + c] = new OneEuroFilter(CascadeEuroMinCutoff, CascadeEuroBeta, 1f);
                     boneAvg[b] = new WindowBoundaryFilter(WindowBoundaryFilter.DefaultWindowSize);
@@ -961,8 +963,10 @@ namespace FamilyAdventure.Presentation
         void UpdateBones(PoseResult pose, float timestamp, float dt)
         {
             // Every mode uses the same 3D bone directions from world landmarks and differs only in the filter:
-            // Kalman S² (K2 + K3), Avg + Batas (WindowBoundaryFilter), One Euro on the direction, or Raw (every sample as it is).
+            // Kalman S² (K2 + K3), Avg + Batas (WindowBoundaryFilter), One Euro on the direction, directional or uniform
+            // One Euro on S² (K2 + SphereOneEuro), or Raw (every sample as it is).
             bool raw = Filter == BoneFilterMode.Raw, euro = Filter == BoneFilterMode.OneEuro, avg = Filter == BoneFilterMode.AvgBoundary;
+            bool directional = Filter == BoneFilterMode.DirectionalOneEuro, sphereEuro = directional || Filter == BoneFilterMode.UniformOneEuro;
             bool cascade = Filter == BoneFilterMode.KalmanEuro, speedQ = Filter == BoneFilterMode.KalmanSpeed;
             // One Euro 2D (the original path) draws the limbs from the 2D screen joints: no 3D bones.
             bonesActive = pose.hasWorld && Filter != BoneFilterMode.OneEuro2D;
@@ -1000,6 +1004,14 @@ namespace FamilyAdventure.Presentation
                         f[c] = e.Filter(z[c], timestamp);
                     }
                     boneOut[b] = f.sqrMagnitude > 1e-6f ? f.normalized : z;
+                    boneSeen[b] = true; boneUnseenAge[b] = 0f;
+                    continue;
+                }
+                if (sphereEuro)
+                {
+                    var e = boneSphereEuro[b];
+                    if (!boneSeen[b] || boneUnseenAge[b] > HoldTime) e.Reset();
+                    boneOut[b] = e.Filter(z, timestamp, boneNoise[b], boneNoise[b].Calibrated ? boneNoise[b].Length : len, directional);
                     boneSeen[b] = true; boneUnseenAge[b] = 0f;
                     continue;
                 }
