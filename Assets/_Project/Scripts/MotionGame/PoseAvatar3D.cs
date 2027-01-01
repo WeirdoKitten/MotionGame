@@ -1,3 +1,4 @@
+using System.Linq;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -317,6 +318,31 @@ namespace FamilyAdventure.Presentation
         public bool BonesActive => bonesActive;
         // Result of the last still calibration (sigma x/y/z in mm, eigen ratio, samples per bone), for logs and CSV.
         public string CalibrationSummary { get; private set; } = "";
+        // Full noise covariance of each calibrated bone vector (m^2; the six distinct entries xx xy xz yy yz zz), its
+        // mean length (m) and sample count, so the analysis can rebuild R = B^T Sigma B / L^2 exactly as the app did.
+        public string CalibrationMatrices()
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            var sb = new System.Text.StringBuilder();
+            for (int b = 0; b < BoneCount; b++)
+            {
+                var n = boneNoise[b];
+                if (!n.Calibrated) continue;
+                var m = n.SigmaDelta;
+                sb.Append(LandmarkRecorder.BoneNames[b]).Append('=')
+                  .Append(string.Join(" ", new[] { m[0, 0], m[0, 1], m[0, 2], m[1, 1], m[1, 2], m[2, 2] }.Select(v => v.ToString("0.000e+0", inv))))
+                  .Append(" L=").Append(n.Length.ToString("0.0000", inv)).Append(" n=").Append(n.Samples).Append("; ");
+            }
+            return sb.ToString().TrimEnd(' ', ';');
+        }
+
+        // The tunable filter numbers in force, for the CSV header.
+        public static string DescribeFilterParams()
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            return string.Format(inv, "euro_fmin={0}; euro_beta={1}; cascade_fmin={2}; cascade_beta={3}; kalman_q={4}; kalman_speed_qbase={5}; lag_cap_s={6}",
+                BoneEuroMinCutoff, BoneEuroBeta, CascadeEuroMinCutoff, CascadeEuroBeta, SphereKalman.DefaultProcessNoise, SpeedQBase, LagCapSeconds);
+        }
 
         Vector2 headCanvasPos, torsoCanvasPos, leftHandCanvasPos, rightHandCanvasPos, leftShoeCanvasPos, rightShoeCanvasPos;
 

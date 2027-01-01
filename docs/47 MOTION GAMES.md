@@ -242,19 +242,20 @@ Untuk data E1–E3. Anak tidak melihatnya: ketuk judul **Misi Gerak** 5 kali dal
 
 - **Peserta P01–P99**: tombol − / +, tersimpan di perangkat.
 - **Rekam saat main game**: tiap ronde game biasa juga direkam. Selalu mati lagi setiap aplikasi dibuka.
-- **Mulai sesi rekaman** (`RecordingSession`, ± 2 menit): mapping pose T yang sama dengan game (bagian diamnya = kalibrasi K1 dan data E1), lalu skrip gerakan. Setiap langkah diawali segmen `transisi` 2,5 detik supaya waktu reaksi anak tidak masuk data berlabel.
+- **Jarak & cahaya**: jarak kamera ke tumit (m, langkah 0,1) dan cahaya di dada peserta (lux, langkah 10; 0 = belum diukur). Tersimpan di perangkat dan ditulis ke header setiap CSV. Panel ini juga menampilkan urutan orientasi peserta yang dipilih.
+- **Mulai sesi rekaman** (`RecordingSession`, ± 6 menit, protokol eksperimen One Euro): mapping pose T 5 detik yang sama dengan game (bagian diamnya = kalibrasi noise), lalu untuk setiap orientasi lengan 0°, 45°, 80° satu langkah posisi dan lima segmen. Urutan orientasi berganti menurut nomor peserta (enam urutan, peserta n memakai urutan ke-(n−1) mod 6). Setiap langkah diawali segmen `transisi` 3 detik. Karakter disembunyikan selama sesi (tetap melacak dan memfilter, jadi kolom `b_*` tetap terisi) dan musik dimatikan.
 
-| Segmen | Detik | Gunanya |
+| Segmen | Detik | Gerakan |
 |---|---|---|
-| `diam_tangan_bawah` | 10 | E1 (diam, pose lain dari mapping) |
-| `diam_pesawat` | 10 | E1 |
-| `angkat_pelan` | 15 | E2/E3 gerak lambat |
-| `ayun_cepat` | 10 | E2/E3 gerak cepat |
-| `dorong_depan` | 10 | gerak searah Z (arah noise terbesar) |
-| `putar_badan` | 10 | badan dan kepala, Z |
-| `tepuk_atas` | 15 | 3 bintang muncul acak, dicatat sebagai `stimulus` (onset untuk lag) |
-| `jongkok_berdiri` | 10 | kaki |
-| `diam_akhir` | 10 | E1 ulang, cek drift |
+| `o<deg>_posisi` | 10 | Berdiri di tanda, atur lengan ke orientasi |
+| `o<deg>_diam1` | 10 | Lengan ditahan (jitter) |
+| `o<deg>_ayunA_tegak` | 10 | Naik-turun ±40°, 0,5 Hz (lag) |
+| `o<deg>_ayunA_datar` | 10 | Kiri-kanan ±40°, 0,5 Hz; pada 0° ke depan 0–80° (lag) |
+| `o<deg>_ayunB_datar` | 20 | Kiri-kanan ±20°, 0,1 Hz; pada 0° ke depan 0–40° (lag, gerak lambat) |
+| `o<deg>_diam2` | 10 | Lengan ditahan lagi (jitter) |
+| `istirahat` | 30 | Di antara orientasi, lengan turun |
+
+Ayunan dipandu bintang yang bergerak di lintasan (tegak untuk ayunan tegak, mendatar untuk ayunan datar) dan bunyi ketukan 60 per menit. Event `step_start` ayunan mencatat `amp_deg`, `freq_hz`, `plane`, dan fase panduan (`guide=sin` mulai dari tengah, `guide=-cos` mulai dari satu ujung, dipakai pada ayunan datar 0°).
 
 Segmen lain di file: `mapping`, `mapping_diam`, `hitung_mundur`, `main` (game biasa), `selesai`.
 
@@ -265,10 +266,12 @@ Segmen lain di file: `mapping`, `mapping_diam`, `hitung_mundur`, `main` (game bi
 - 15 sendi × `_u,_v,_z,_wx,_wy,_wz,_vis,_pres,_seen` (world landmarks dalam meter, berpusat di pinggul, dicerminkan; `vis/pres` skor mentah model).
 - 8 titik tambahan BlazePose (jari, tumit, ujung kaki) × `_u,_v,_wx,_wy,_wz,_vis,_pres,_seen`.
 - 12 tulang × `b_<tulang>_dx,_dy,_dz,_nis,_live`: arah hasil filter live dan NIS (catatan: in-game memakai Q adaptif, jadi E2 dihitung ulang lewat replay dengan Q tetap).
-- Baris `#` berisi metadata (perangkat, model, filter) dan event (`still_calibration_done` dengan σ per tulang, `step_start/step_end`, `stimulus`, `skipped_runs`, `end`).
+- Baris `#` berisi metadata (perangkat, model, filter, `filter_params` = parameter filter aktif, `conditions` = jarak dan lux) dan event (`orientation_order`, `still_calibration_done` dengan σ per tulang, `calibration_sigma` = kovarians lengkap per tulang dalam m² (xx xy xz yy yz zz) beserta panjang L dan jumlah sampel, `step_start/step_end`, `rates` = laju frame kamera dan render tiap 5 detik, `skipped_runs`, `end`).
+- Kamera diperiksa sekali per frame render, jadi `t` terkuantisasi ke waktu frame (± 16 ms pada 60 FPS). Lebih presisi dari itu perlu plugin kamera native.
 
 ```python
 import pandas as pd
 df = pd.read_csv("P01_rekaman-berskrip_20261221-100000.csv", comment="#")
-diam = df[df.segment.isin(["mapping_diam", "diam_tangan_bawah", "diam_pesawat", "diam_akhir"]) & (df.found == 1)]
+diam = df[df.segment.str.contains("_diam") & (df.found == 1)]
+ayun = df[df.segment.str.contains("_ayun") & (df.found == 1)]
 ```

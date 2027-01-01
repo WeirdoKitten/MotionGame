@@ -370,6 +370,10 @@ namespace FamilyAdventure.Presentation
         protected LandmarkRecorder Recorder { get; private set; }
         public LandmarkRecorder Recording => Recorder;
         protected virtual bool AlwaysRecord => false;
+        // The research session keeps the character hidden after mapping (it still tracks and filters, and the CSV
+        // records its output), so what the participant sees cannot change how they move. It also plays no music.
+        protected virtual bool HideAvatar => false;
+        protected virtual bool PlayMusic => true;
         // Round length (the recording session runs its script instead of the usual minute; Senam Kreasi lasts as long
         // as its senam).
         protected virtual float RoundTime => PlayTime;
@@ -574,7 +578,7 @@ namespace FamilyAdventure.Presentation
                 backBlur.color = new Color(1, 1, 1, Mathf.MoveTowards(backBlur.color.a, blur, dt * 2f));
             }
             if (avatarGroup != null)
-                avatarGroup.alpha = State == Phase.Calibrate || ShowVideo ? 0f : Mathf.MoveTowards(avatarGroup.alpha, 1f, dt * 3f);
+                avatarGroup.alpha = State == Phase.Calibrate || ShowVideo || HideAvatar ? 0f : Mathf.MoveTowards(avatarGroup.alpha, 1f, dt * 3f);
             if (Avatar != null && Avatar.gameObject.activeSelf) UpdateAvatar(dt);
             if (cueTime > 0 && (cueTime -= dt) <= 0) cue.text = State == Phase.Play ? Instruction : cue.text;
             if (State == Phase.Calibrate)
@@ -624,6 +628,7 @@ namespace FamilyAdventure.Presentation
                 {
                     Avatar?.EndStillCalibration();
                     Recorder?.Note("still_calibration_done " + ((Avatar as PoseAvatar3D)?.CalibrationSummary ?? ""));
+                    if (Recorder != null && Avatar is PoseAvatar3D a3) Recorder.Note("calibration_sigma " + a3.CalibrationMatrices());
                     Calibrated();
                     guide.gameObject.SetActive(false); countdown.gameObject.SetActive(true); cue.text = Instruction; PlaceCue(false);
                     Sensor.Ignore = HandsAndFeetOnly ? BodyZone : default;
@@ -633,7 +638,7 @@ namespace FamilyAdventure.Presentation
             }
             if (State == Phase.Ready)
             {
-                MotionSfx.WantMusic();
+                if (PlayMusic) MotionSfx.WantMusic();
                 // A tick on 3, 2, 1 and a higher note on "Mulai!".
                 string shown = countdown.text;
                 clock -= dt; countdown.text = clock > 1 ? ((int)clock).ToString() : "Mulai!";
@@ -642,7 +647,7 @@ namespace FamilyAdventure.Presentation
                 return;
             }
             if (State != Phase.Play) return;
-            MotionSfx.WantMusic();
+            if (PlayMusic) MotionSfx.WantMusic();
             clock = ClockAfter(clock, dt); timerFill.rectTransform.anchorMax = new Vector2(Mathf.Clamp01(clock / RoundTime), 1);
             Tick(dt);
             scoreText.text = Score.ToString();

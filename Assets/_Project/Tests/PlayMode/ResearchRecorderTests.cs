@@ -27,6 +27,7 @@ namespace FamilyAdventure.PlayTests
         [UnityTest] public IEnumerator ScriptedSessionWritesLabelledLandmarkCsv()
         {
             var previousModel = MotionSensor.PreferredModel;
+            float previousDistance = 2f; int previousLux = 0;
             Texture2D dummy = null;
             folder = Path.Combine(Application.temporaryCachePath, "research-test-" + System.Guid.NewGuid().ToString("N"));
             try
@@ -34,6 +35,8 @@ namespace FamilyAdventure.PlayTests
                 LogAssert.ignoreFailingMessages = true; MotionSensor.AllowCamera = false;
                 MotionSensor.PreferredModel = PoseModelKind.BlazePose;
                 ResearchMode.FolderOverride = folder; ResearchMode.RecordGames = false; ResearchMode.Participant = 7;
+                previousDistance = ResearchMode.DistanceM; previousLux = ResearchMode.Lux;
+                ResearchMode.DistanceM = 2.3f; ResearchMode.Lux = 280;
                 RecordingSession.Speed = 20f;
                 events = new GameObject("Events", typeof(EventSystem));
                 menu = MotionMissionMenu.Open(null);
@@ -75,14 +78,20 @@ namespace FamilyAdventure.PlayTests
                     }
                     game.Sensor.MarkPoseRun();
                 }
+                bool avatarShown = false, guideSeen = false;
                 for (float t = 0; t < 40f && game.State != MotionGame.Phase.Done; t += Time.unscaledDeltaTime)
                 {
+                    // The character stays hidden the whole session; swings show the tempo guide.
+                    if (game.State == MotionGame.Phase.Play && game.AvatarAlpha > 0f) avatarShown = true;
+                    if (game.Guide != null && game.Guide.gameObject.activeInHierarchy) guideSeen = true;
                     // Pose found on most runs; now and then the model loses the child during play (rows with found = 0).
                     frame++;
                     Pose(!(game.State == MotionGame.Phase.Play && frame % 11 == 0));
                     yield return null;
                 }
                 Assert.That(game.State, Is.EqualTo(MotionGame.Phase.Done));
+                Assert.That(avatarShown, Is.False, "The character is hidden while recording");
+                Assert.That(guideSeen, Is.True, "Swings show the tempo guide");
                 Assert.That(game.Score, Is.EqualTo(RecordingSession.Script.Length));
                 string path = game.Recording.FilePath;
                 Assert.That(Path.GetFileName(path), Does.StartWith("P07_rekaman-berskrip_"));
@@ -118,7 +127,8 @@ namespace FamilyAdventure.PlayTests
                 Assert.That(lost, Is.Not.Empty);
                 Assert.That(lost.All(r => r[Col("l_wrist_wx")] == "" && r[Col("b_l_forearm_dx")] == ""));
                 // Found poses carry world landmarks, raw scores, filter time and the live bone filter output.
-                var found = rows.Where(r => r[Col("found")] == "1" && r[Col("segment")] == "diam_pesawat").ToArray();
+                string still = RecordingSession.Script.First(st => st.Id.EndsWith("_diam1")).Id;
+                var found = rows.Where(r => r[Col("found")] == "1" && r[Col("segment")] == still).ToArray();
                 Assert.That(found, Is.Not.Empty);
                 var row = found.Last();
                 float F(string name) => float.Parse(row[Col(name)], System.Globalization.CultureInfo.InvariantCulture);
@@ -130,11 +140,19 @@ namespace FamilyAdventure.PlayTests
                 Assert.That(row[Col("b_l_forearm_live")], Is.EqualTo("1"));
                 // Left forearm points to the child's left (-x) in the T-pose.
                 Assert.That(F("b_l_forearm_dx"), Is.LessThan(-.95f));
-                // Events: calibration result, every step, and three clap stimuli.
+                // Header: filter numbers and recording conditions.
+                Assert.That(meta, Has.Some.StartsWith("# filter_params: euro_fmin="));
+                Assert.That(meta, Has.Some.EqualTo("# conditions: distance_m=2.3; lux=280"));
+                // Events: calibration result with the full covariance, the orientation order, every step (swings with
+                // their amplitude and frequency), and the frame rates.
                 Assert.That(meta, Has.Some.Contains("still_calibration_done"));
+                Assert.That(meta.Any(m => m.Contains("calibration_sigma l_upper_arm=") && m.Contains("; l_forearm=") && m.Contains(" L=")), Is.True, "Full covariance of every calibrated bone");
+                Assert.That(meta, Has.Some.Contains("orientation_order=" + string.Join(",", RecordingSession.OrientationOrder(7))));
+                Assert.That(meta, Has.Some.Contains("_ayunA_tegak amp_deg=40 freq_hz=0.5 plane=tegak"));
+                Assert.That(meta, Has.Some.Contains("_ayunB_datar amp_deg=20 freq_hz=0.1 plane=datar"));
+                Assert.That(meta, Has.Some.Contains("rates camera_fps="));
                 Assert.That(meta, Has.Some.Contains("play_start"));
                 foreach (var step in RecordingSession.Script) Assert.That(meta, Has.Some.Contains("step_start " + step.Id));
-                Assert.That(meta.Count(m => m.Contains(" stimulus ")), Is.EqualTo(3));
                 Assert.That(meta.Last(), Does.Contain("end rows=" + rows.Length));
 
                 menu.Close();
@@ -144,8 +162,31 @@ namespace FamilyAdventure.PlayTests
             {
                 MotionSensor.PreferredModel = previousModel;
                 RecordingSession.Speed = 1f; ResearchMode.FolderOverride = null; ResearchMode.RecordGames = false;
+                ResearchMode.DistanceM = previousDistance; ResearchMode.Lux = previousLux;
                 if (dummy != null) Object.Destroy(dummy);
             }
+        }
+
+        [Test] public void RecordingScript_RotatesOrientationsAndHasFiveSegmentsEach()
+        {
+            var orders = Enumerable.Range(1, 6).Select(p => string.Join(",", RecordingSession.OrientationOrder(p))).ToArray();
+            Assert.That(orders.Distinct().Count(), Is.EqualTo(6), "Six participants get the six orders");
+            foreach (int p in Enumerable.Range(1, 12))
+            {
+                var order = RecordingSession.OrientationOrder(p);
+                Assert.That(order.OrderBy(d => d), Is.EqualTo(RecordingSession.Orientations));
+                Assert.That(RecordingSession.OrientationOrder(p + 6), Is.EqualTo(order));
+                var script = RecordingSession.BuildScript(p);
+                Assert.That(script.First().Id, Is.EqualTo("o" + order[0] + "_posisi"));
+                foreach (int deg in RecordingSession.Orientations)
+                    Assert.That(script.Where(st => st.Id.StartsWith("o" + deg + "_")).Select(st => st.Id.Substring(st.Id.IndexOf('_') + 1)),
+                        Is.EqualTo(new[] { "posisi", "diam1", "ayunA_tegak", "ayunA_datar", "ayunB_datar", "diam2" }));
+                Assert.That(script.Count(st => st.Id == "istirahat"), Is.EqualTo(2));
+                Assert.That(script.Where(st => st.Kind == RecordingSession.Kind.Swing).All(st => st.Amplitude > 0 && st.Frequency > 0));
+            }
+            // At 0 deg the horizontal swings go forward from the side, so the guide starts at one end.
+            Assert.That(RecordingSession.BuildScript(1).Where(st => st.Id.StartsWith("o0_ayun") && !st.Vertical).All(st => st.StartAtEnd));
+            Assert.That(RecordingSession.BuildScript(1).Where(st => st.Id.StartsWith("o45_ayun")).All(st => !st.StartAtEnd));
         }
 
         [UnityTest] public IEnumerator NormalGamesRecordOnlyWhenSwitchedOn()
