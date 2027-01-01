@@ -25,8 +25,12 @@ namespace FamilyAdventure.PlayTests
         static readonly Vector3 LAnkle = new Vector3(-.12f, -.82f, 0), RAnkle = new Vector3(.12f, -.82f, 0);
         const float ForearmLen = .24f;
 
-        // Left forearm pointing out sideways, rotated up by `deg`.
-        static Vector3 Fore(float deg) => new Vector3(-Mathf.Cos(deg * Mathf.Deg2Rad), Mathf.Sin(deg * Mathf.Deg2Rad), 0f);
+        // Left forearm pointing out sideways, rotated up by `deg` (or forward, toward the camera, when swingDepth is set:
+        // that plane moves the bone along the depth axis, where the noise is largest).
+        static bool swingDepth;
+        static Vector3 Fore(float deg) => swingDepth
+            ? new Vector3(-Mathf.Cos(deg * Mathf.Deg2Rad), 0f, -Mathf.Sin(deg * Mathf.Deg2Rad))
+            : new Vector3(-Mathf.Cos(deg * Mathf.Deg2Rad), Mathf.Sin(deg * Mathf.Deg2Rad), 0f);
 
         PoseResult pose;
         PoseAvatar3D avatar;
@@ -42,10 +46,12 @@ namespace FamilyAdventure.PlayTests
         }
 
         // Noise model: 1 cm across and 1 cm in depth per landmark, a 1.5 cm depth shift shared by the whole body,
-        // and 0.3% screen noise. noise = 0 gives the clean pose.
+        // and 0.3% screen noise. noise = 0 gives the clean pose. The tuning test switches to the proposal's
+        // feasibility noise (4 mm across, 10 mm in depth, nothing shared), where the noise differs per direction.
+        float sigmaXY = .01f, sigmaZ = .01f, sigmaCommonZ = .015f;
         void Set(PoseJoint j, Vector3 world, float noise)
         {
-            if (noise > 0f) world += new Vector3(N(.01f * noise), N(.01f * noise), N(.01f * noise) + commonZ);
+            if (noise > 0f) world += new Vector3(N(sigmaXY * noise), N(sigmaXY * noise), N(sigmaZ * noise) + commonZ);
             // Same scale on both screen axes (corrected for the canvas aspect), so 2D directions match the 3D ones.
             pose.joints[(int)j] = new Vector2(.5f + world.x * .4f / aspect + (noise > 0f ? N(.003f * noise) : 0f), .45f + world.y * .4f + (noise > 0f ? N(.003f * noise) : 0f));
             pose.jointSeen[(int)j] = true;
@@ -55,7 +61,7 @@ namespace FamilyAdventure.PlayTests
         void Fill(float foreDeg, float noise)
         {
             pose.Clear(); pose.found = true; pose.hasWorld = true;
-            commonZ = noise > 0f ? N(.015f * noise) : 0f;
+            commonZ = noise > 0f && sigmaCommonZ > 0f ? N(sigmaCommonZ * noise) : 0f;
             Set(PoseJoint.Nose, new Vector3(0, .62f, -.08f), noise);
             Set(PoseJoint.LeftEar, new Vector3(-.07f, .64f, 0), noise); Set(PoseJoint.RightEar, new Vector3(.07f, .64f, 0), noise);
             Set(PoseJoint.LeftShoulder, LShoulder, noise); Set(PoseJoint.RightShoulder, RShoulder, noise);
@@ -214,7 +220,7 @@ namespace FamilyAdventure.PlayTests
         }
 
         // Signed angle of the left forearm in the xy plane, in degrees (0 = out sideways, + = up).
-        static float ForeAngle(Vector3 d) => Mathf.Atan2(d.y, -d.x) * Mathf.Rad2Deg;
+        static float ForeAngle(Vector3 d) => Mathf.Atan2(swingDepth ? -d.z : d.y, -d.x) * Mathf.Rad2Deg;
 
         // Still arms with noise: RMS angle (deg) of boneOut to the true direction over the 4 arm bones, 5 seeds.
         float StillArms(Mode m)
@@ -237,7 +243,14 @@ namespace FamilyAdventure.PlayTests
 
         // Noisy forearm swinging amp*sin(2 pi f t) (deg). Fits out = a sin + b cos + c over whole cycles after the first:
         // lag (s) = phase delay / (2 pi f), gain = fitted amplitude / amp. 5 seeds averaged.
-        void Swing(Mode m, float amp, float freq, int cycles, out float lag, out float gain)
+        void Swing(Mode m, float amp, float freq, int cycles, bool depth, out float lag, out float gain)
+        {
+            swingDepth = depth;
+            try { SwingInPlane(m, amp, freq, cycles, out lag, out gain); }
+            finally { swingDepth = false; }
+        }
+
+        void SwingInPlane(Mode m, float amp, float freq, int cycles, out float lag, out float gain)
         {
             double sumLag = 0, sumGain = 0;
             float period = 1f / freq, w = 2f * Mathf.PI * freq;
@@ -287,7 +300,9 @@ namespace FamilyAdventure.PlayTests
         }
 
         struct Candidate { public string family, label; public Mode mode; public System.Action apply; }
-        struct Result { public Candidate c; public float jitter, lagA, lagB, gainA, over; public float Added => Mathf.Max(lagA, lagB); }
+        // lagA = swing A up-down (image plane), lagD = swing A forward (depth), lagB = swing B forward (depth), like the
+        // proposal's A tegak / A datar / B datar at 0 deg. The budget applies to the largest of the three.
+        struct Result { public Candidate c; public float jitter, lagA, lagD, lagB, gainA, gainD, over; public float Added => Mathf.Max(lagA, Mathf.Max(lagD, lagB)); }
 
         // Fair comparison: every filter is tuned on a parameter grid, and for each lag budget the setting with the
         // least still jitter whose added lag (vs raw, on swings A and B like the proposal's, the larger one) stays within
@@ -300,12 +315,15 @@ namespace FamilyAdventure.PlayTests
             float euroMin = PoseAvatar3D.BoneEuroMinCutoff, euroBeta = PoseAvatar3D.BoneEuroBeta;
             float casMin = PoseAvatar3D.CascadeEuroMinCutoff, casBeta = PoseAvatar3D.CascadeEuroBeta;
             double kq = SphereKalman.DefaultProcessNoise, sq = PoseAvatar3D.SpeedQBase;
+            float sMin = PoseAvatar3D.SphereEuroMinCutoff, sBeta = PoseAvatar3D.SphereEuroBeta, sK = PoseAvatar3D.SphereEuroK;
             System.Action restore = () =>
             {
                 PoseAvatar3D.BoneEuroMinCutoff = euroMin; PoseAvatar3D.BoneEuroBeta = euroBeta;
                 PoseAvatar3D.CascadeEuroMinCutoff = casMin; PoseAvatar3D.CascadeEuroBeta = casBeta;
                 SphereKalman.DefaultProcessNoise = kq; PoseAvatar3D.SpeedQBase = sq;
+                PoseAvatar3D.SphereEuroMinCutoff = sMin; PoseAvatar3D.SphereEuroBeta = sBeta; PoseAvatar3D.SphereEuroK = sK;
             };
+            sigmaXY = .004f; sigmaZ = .010f; sigmaCommonZ = 0f;
             PoseAvatar3D.LagCapSeconds = 0f;
             canvasGo = new GameObject("TuneCanvas", typeof(RectTransform), typeof(Canvas), typeof(UnityEngine.UI.CanvasScaler));
             canvasGo.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
@@ -321,10 +339,13 @@ namespace FamilyAdventure.PlayTests
 
                 var raw = new Mode { filter = BoneFilterMode.Raw };
                 float rawJitter = StillArms(raw);
-                Swing(raw, 40f, .5f, 2, out float rawA, out float rawGainA);
-                Swing(raw, 20f, .1f, 1, out float rawB, out _);
-                rows.Add($"Tanpa filter: jitter {rawJitter:0.00} deg; lag mentah ayunan A {rawA * 1000f:0} ms, ayunan B {rawB * 1000f:0} ms; amplitudo A {rawGainA * 100f:0}%");
-                rows.Add("(ayunan A = +-40 deg 0,5 Hz; ayunan B = +-20 deg 0,1 Hz; lag tambahan = lag filter - lag mentah; amplitudo = ayunan A yang tampil; kebablasan = lewat target saat lengan berhenti)");
+                Swing(raw, 40f, .5f, 2, false, out float rawA, out float rawGainA);
+                Swing(raw, 40f, .5f, 2, true, out float rawD, out _);
+                Swing(raw, 20f, .1f, 1, true, out float rawB, out _);
+                rows.Add("Noise: 4 mm mendatar/tegak, 10 mm kedalaman per titik, tidak berkorelasi (studi kelayakan proposal)");
+                rows.Add($"Tanpa filter: jitter {rawJitter:0.00} deg; lag mentah A tegak {rawA * 1000f:0} ms, A datar {rawD * 1000f:0} ms, B datar {rawB * 1000f:0} ms; amplitudo A {rawGainA * 100f:0}%");
+                rows.Add("(A = +-40 deg 0,5 Hz; B = +-20 deg 0,1 Hz; tegak = naik-turun di bidang gambar; datar = ke depan, searah kedalaman (noise terbesar);");
+                rows.Add(" lag tambahan = lag filter - lag mentah, batas berlaku untuk yang terbesar dari ketiganya; amplitudo = ayunan A yang tampil; kebablasan = lewat target saat lengan berhenti)");
 
                 var list = new List<Candidate>();
                 var euroMode = new Mode { filter = BoneFilterMode.OneEuro };
@@ -335,6 +356,17 @@ namespace FamilyAdventure.PlayTests
                         list.Add(new Candidate { family = "One Euro", label = $"fmin {a:0.##} beta {b:0.##}", mode = euroMode,
                             apply = () => { PoseAvatar3D.BoneEuroMinCutoff = a; PoseAvatar3D.BoneEuroBeta = b; } });
                     }
+                foreach (var (fam, filt) in new[] { ("One Euro singgung", BoneFilterMode.OneEuroTangent), ("One Euro seragam", BoneFilterMode.OneEuroUniform), ("One Euro berarah", BoneFilterMode.OneEuroDirectional) })
+                {
+                    var sm = new Mode { filter = filt, calibrate = true };
+                    foreach (float fmin in new[] { .05f, .1f, .2f, .4f, .8f, 1.6f, 3.2f })
+                        foreach (float beta in new[] { .25f, .5f, 1f, 2f, 4f, 8f, 16f })
+                        {
+                            float a = fmin, b = beta;
+                            list.Add(new Candidate { family = fam, label = $"fmin {a:0.##} beta {b:0.##}", mode = sm,
+                                apply = () => { PoseAvatar3D.SphereEuroMinCutoff = a; PoseAvatar3D.SphereEuroBeta = b; } });
+                        }
+                }
                 var kalMode = new Mode { filter = BoneFilterMode.KalmanS2, calibrate = true };
                 foreach (double q in new[] { .001, .003, .01, .03, .1, .3, 1, 3, 10, 30, 100 })
                 {
@@ -359,16 +391,17 @@ namespace FamilyAdventure.PlayTests
 
                 var results = new List<Result>();
                 rows.Add("");
-                rows.Add("SEMUA SETELAN: keluarga | parameter | jitter diam (deg) | lag tambahan A / B (ms) | amplitudo A | kebablasan (deg)");
+                rows.Add("SEMUA SETELAN: keluarga | parameter | jitter diam (deg) | lag tambahan A tegak / A datar / B datar (ms) | amplitudo A tegak / datar | kebablasan (deg)");
                 foreach (var c in list)
                 {
                     restore(); c.apply();
                     var r = new Result { c = c, jitter = StillArms(c.mode) };
-                    Swing(c.mode, 40f, .5f, 2, out float la, out float ga);
-                    Swing(c.mode, 20f, .1f, 1, out float lb, out _);
-                    r.lagA = la - rawA; r.lagB = lb - rawB; r.gainA = ga; r.over = StopOvershoot(c.mode);
+                    Swing(c.mode, 40f, .5f, 2, false, out float la, out float ga);
+                    Swing(c.mode, 40f, .5f, 2, true, out float ld, out float gd);
+                    Swing(c.mode, 20f, .1f, 1, true, out float lb, out _);
+                    r.lagA = la - rawA; r.lagD = ld - rawD; r.lagB = lb - rawB; r.gainA = ga; r.gainD = gd; r.over = StopOvershoot(c.mode);
                     results.Add(r);
-                    rows.Add($"{c.family,-14} | {c.label,-26} | {r.jitter,5:0.00} | {r.lagA * 1000f,5:0} / {r.lagB * 1000f,5:0} | {r.gainA * 100f,4:0}% | {r.over,5:0.0}");
+                    rows.Add($"{c.family,-17} | {c.label,-26} | {r.jitter,5:0.00} | {r.lagA * 1000f,5:0} / {r.lagD * 1000f,5:0} / {r.lagB * 1000f,5:0} | {r.gainA * 100f,4:0}% / {r.gainD * 100f,4:0}% | {r.over,5:0.0}");
                     yield return null;
                 }
 
@@ -376,14 +409,14 @@ namespace FamilyAdventure.PlayTests
                 foreach (float budget in new[] { .075f, .1f, .125f })
                 {
                     summary.Add($"-- batas {budget * 1000f:0} ms --");
-                    foreach (var fam in new[] { "One Euro", "Kalman S2", "Kalman adaptif", "Kalman + Euro" })
+                    foreach (var fam in new[] { "One Euro", "One Euro singgung", "One Euro seragam", "One Euro berarah", "Kalman S2", "Kalman adaptif", "Kalman + Euro" })
                     {
                         Result? best = null;
                         foreach (var r in results)
                             if (r.c.family == fam && r.Added <= budget && (best == null || r.jitter < best.Value.jitter)) best = r;
                         summary.Add(best == null
-                            ? $"{fam,-14} | tidak ada setelan yang lolos"
-                            : $"{fam,-14} | {best.Value.c.label,-26} | jitter {best.Value.jitter:0.00} deg ({100f * (1f - best.Value.jitter / rawJitter):0}% di bawah mentah) | lag A +{best.Value.lagA * 1000f:0} / B +{best.Value.lagB * 1000f:0} ms | amplitudo A {best.Value.gainA * 100f:0}% | kebablasan {best.Value.over:0.0} deg");
+                            ? $"{fam,-17} | tidak ada setelan yang lolos"
+                            : $"{fam,-17} | {best.Value.c.label,-26} | jitter {best.Value.jitter:0.00} deg ({100f * (1f - best.Value.jitter / rawJitter):0}% di bawah mentah) | lag +{best.Value.lagA * 1000f:0} / +{best.Value.lagD * 1000f:0} / +{best.Value.lagB * 1000f:0} ms | amplitudo {best.Value.gainA * 100f:0}% / {best.Value.gainD * 100f:0}% | kebablasan {best.Value.over:0.0} deg");
                     }
                 }
                 rows.InsertRange(1, summary);
@@ -393,6 +426,7 @@ namespace FamilyAdventure.PlayTests
             finally
             {
                 restore();
+                sigmaXY = sigmaZ = .01f; sigmaCommonZ = .015f;
                 PoseAvatar3D.Filter = previous;
                 Object.Destroy(canvasGo);
             }

@@ -610,5 +610,95 @@ namespace FamilyAdventure.PlayTests
             }
             yield return null;
         }
-    }
+    
+        // Noise whose tangent sigmas at the direction +x are sigmaZ (deg) along E1 = -z and sigmaY (deg) along E2 = +y.
+        static BoneNoise PlaneNoise(float sigmaZDeg, float sigmaYDeg, float length = .25f)
+        {
+            var n = new BoneNoise();
+            System.Array.Clear(n.SigmaDelta, 0, 9);
+            double sz = sigmaZDeg * Mathf.Deg2Rad * length, sy = sigmaYDeg * Mathf.Deg2Rad * length;
+            n.SigmaDelta[0, 0] = 1e-6; n.SigmaDelta[1, 1] = sy * sy; n.SigmaDelta[2, 2] = sz * sz;
+            n.Length = length; n.Calibrated = true; n.Samples = 100;
+            return n;
+        }
+
+        // The worked example of the proposal (Lampiran 3): sigma1 = 2.29 deg, sigma2 = 0.92 deg, fmin 0.2 Hz, dt 0.08 s.
+        [Test] public void DirectionalOneEuro_MatchesTheProposalsWorkedExample()
+        {
+            var f = new DirectionalOneEuro();
+            f.Reset(Vector3.right);
+            Assert.That(Vector3.Angle(f.E1, Vector3.back), Is.LessThan(1e-3f));
+            f.Update(Vector3.right, .08, PlaneNoise(2.29f, .92f), .25f, .2, 2, 1, directional: true);
+            Assert.That(f.Sigma1 * Mathf.Rad2Deg, Is.EqualTo(2.29).Within(1e-3));
+            Assert.That(f.Sigma2 * Mathf.Rad2Deg, Is.EqualTo(.92).Within(1e-3));
+            // Still: only the min cutoff, scaled by sigma_mean / sigma_i (0.15 and 0.38 Hz in the table).
+            Assert.That(f.Cutoff1, Is.EqualTo(.2 * 1.74514 / 2.29).Within(1e-3));
+            Assert.That(f.Cutoff2, Is.EqualTo(.2 * 1.74514 / .92).Within(1e-3));
+            Assert.That(DirectionalOneEuro.Alpha(f.Cutoff1, .08), Is.EqualTo(.07).Within(.005));
+            Assert.That(DirectionalOneEuro.Alpha(f.Cutoff2, .08), Is.EqualTo(.16).Within(.005));
+            // Uniform uses sigma_mean on both axes, so both get fmin.
+            var u = new DirectionalOneEuro(); u.Reset(Vector3.right);
+            u.Update(Vector3.right, .08, PlaneNoise(2.29f, .92f), .25f, .2, 2, 1, directional: false);
+            Assert.That(u.Cutoff1, Is.EqualTo(.2).Within(1e-6)); Assert.That(u.Cutoff2, Is.EqualTo(.2).Within(1e-6));
+        }
+
+        // Tangent mode with beta = 0 is a first-order low-pass on the sphere: one sample moves alpha(fmin) of the way.
+        [Test] public void DirectionalOneEuro_TangentModeIsALowPassOnTheSphere()
+        {
+            var f = new DirectionalOneEuro();
+            f.Reset(Vector3.right);
+            Vector3 target = Quaternion.AngleAxis(10f, Vector3.up) * Vector3.right;
+            f.Update(target, .08, PlaneNoise(2f, 1f), .25f, 1, 0, 0, directional: false);
+            Assert.That(Vector3.Angle(Vector3.right, f.D), Is.EqualTo(10f * (float)DirectionalOneEuro.Alpha(1, .08)).Within(.01f));
+            Assert.That(Vector3.Angle(f.D, target) + Vector3.Angle(Vector3.right, f.D), Is.EqualTo(10f).Within(.01f), "moves along the great circle");
+            Assert.That(Vector3.Dot(f.E1, f.D), Is.EqualTo(0f).Within(1e-5f)); Assert.That(Vector3.Dot(f.E2, f.D), Is.EqualTo(0f).Within(1e-5f));
+        }
+
+        // With the same noise in every direction, directional and uniform are the same filter.
+        [Test] public void DirectionalOneEuro_EqualsUniformWhenNoiseIsTheSameEverywhere()
+        {
+            var noise = PlaneNoise(1.5f, 1.5f);
+            noise.SigmaDelta[0, 0] = noise.SigmaDelta[1, 1]; // the same along the bone too, so every tangent plane sees it
+            var d = new DirectionalOneEuro(); var u = new DirectionalOneEuro();
+            var rng = new System.Random(4);
+            float N() => (float)(rng.NextDouble() - .5) * .06f;
+            d.Reset(Vector3.right); u.Reset(Vector3.right);
+            for (int i = 0; i < 200; i++)
+            {
+                Vector3 z = (Quaternion.AngleAxis(30f * Mathf.Sin(i * .05f), Vector3.up) * Vector3.right + new Vector3(N(), N(), N())).normalized;
+                d.Update(z, .08, noise, .25f, .5, 2, 1, directional: true);
+                u.Update(z, .08, noise, .25f, .5, 2, 1, directional: false);
+                Assert.That(Vector3.Angle(d.D, u.D), Is.LessThan(1e-3f), "sample " + i);
+            }
+        }
+
+        // Below the noise threshold the shakier direction follows more slowly than the steady one; uniform treats both alike.
+        [Test] public void DirectionalOneEuro_DampsTheShakierDirectionHarder()
+        {
+            var noise = PlaneNoise(2.29f, .92f);
+            float Covered(Vector3 axis, bool directional)
+            {
+                var f = new DirectionalOneEuro(); f.Reset(Vector3.right);
+                Vector3 target = Quaternion.AngleAxis(1f, axis) * Vector3.right;
+                for (int i = 0; i < 5; i++) f.Update(target, .08, noise, .25f, .2, 2, 1, directional);
+                return Vector3.Angle(Vector3.right, f.D);
+            }
+            // Rotating about +y moves the direction along z (the shaky axis); about +z moves it along y (the steady one).
+            float shaky = Covered(Vector3.up, true), steady = Covered(Vector3.forward, true);
+            Assert.That(steady, Is.GreaterThan(shaky * 1.5f), $"steady {steady:0.000} deg vs shaky {shaky:0.000} deg after 5 samples");
+            Assert.That(Covered(Vector3.up, false), Is.EqualTo(Covered(Vector3.forward, false)).Within(1e-3f));
+        }
+
+        // A fast move opens the cutoff (beta term), and a held target is reached.
+        [Test] public void DirectionalOneEuro_FollowsAFastMoveAndSettles()
+        {
+            var noise = PlaneNoise(2.29f, .92f);
+            var f = new DirectionalOneEuro(); f.Reset(Vector3.right);
+            for (int i = 1; i <= 8; i++) f.Update(Quaternion.AngleAxis(i * 8f, Vector3.up) * Vector3.right, .08, noise, .25f, .8, 2, 1, true);
+            Assert.That(f.Cutoff1, Is.GreaterThan(.8 * 3), "moving at 100 deg/s lifts the cutoff well above fmin");
+            Vector3 goal = Quaternion.AngleAxis(64f, Vector3.up) * Vector3.right;
+            for (int i = 0; i < 60; i++) f.Update(goal, .08, noise, .25f, .8, 2, 1, true);
+            Assert.That(Vector3.Angle(f.D, goal), Is.LessThan(.5f));
+        }
+}
 }

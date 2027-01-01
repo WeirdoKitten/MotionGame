@@ -10,10 +10,114 @@ namespace FamilyAdventure.Presentation
     // OneEuro: One Euro on the 3D bone direction. OneEuro2D: the original path before 3D bones (One Euro on the 2D
     // screen joints, limbs drawn from them with depth guesses; no bone output). KalmanEuro: Kalman S² followed by One
     // Euro (cascade). KalmanSpeed: Kalman S² whose process noise also follows the bone's estimated angular speed.
-    public enum BoneFilterMode { OneEuro, KalmanS2, Raw, AvgBoundary, OneEuro2D, KalmanEuro, KalmanSpeed }
+    // OneEuro = the original One Euro per x/y/z component, normalised. The three tangent-plane One Euro modes are the
+    // thesis steps (proposal III.4): OneEuroTangent works on the direction change itself, OneEuroUniform adds the
+    // noise threshold k*sigma/dt, OneEuroDirectional also damps the shakier direction harder.
+    public enum BoneFilterMode { OneEuro, KalmanS2, Raw, AvgBoundary, OneEuro2D, KalmanEuro, KalmanSpeed, OneEuroTangent, OneEuroUniform, OneEuroDirectional }
 
     // K1 + K2: noise of one bone. SigmaDelta is the 3x3 covariance (m^2) of the bone vector
     // delta = child - parent, which already equals Sa + Sb - Sab - Sba (cross-covariance included).
+    // One Euro on the sphere (proposal Lampiran 2). Per new pose sample, in a tangent basis B = [e1 e2] at the
+    // filtered direction u that is parallel-transported with u:
+    //   1. nu = B^T Log_u(z)                               direction change to the new sample (rad)
+    //   2. R = B^T Sigma B / L^2 (K2), eigen: sigma1 >= sigma2 (rad), axes a1, a2
+    //   3. omega <- omega + alpha(1 Hz) (nu/dt - omega);   omega_i = a_i^T omega (rad/s)
+    //   4. f_i = fmin * sigma_mean / sigma_i + beta * max(0, |omega_i| - k sigma_i / dt),
+    //      sigma_mean = sqrt((sigma1^2 + sigma2^2) / 2)
+    //   5. x_i = alpha(f_i) * a_i^T nu
+    //   6. u <- Exp_u(B (x1 a1 + x2 a2)), basis rotated along.
+    // Uniform: sigma1 = sigma2 = sigma_mean in step 4. Tangent (ablation): uniform with k = 0, so f = fmin + beta |omega_i|.
+    public sealed class DirectionalOneEuro
+    {
+        public const double DerivativeCutoff = 1; // Hz, as in the original One Euro
+        public Vector3 D { get; private set; } = Vector3.down;
+        public Vector3 E1 { get; private set; } = Vector3.right;
+        public Vector3 E2 { get; private set; } = Vector3.forward;
+        public bool Initialized { get; private set; }
+        // Last step's numbers (for tests and logs): sigmas (rad) used in step 4 and the two cutoffs (Hz).
+        public double Sigma1 { get; private set; }
+        public double Sigma2 { get; private set; }
+        public double Cutoff1 { get; private set; }
+        public double Cutoff2 { get; private set; }
+        double w1, w2; // smoothed rate in the (E1, E2) basis, rad/s
+
+        public void Reset(Vector3 d)
+        {
+            D = d.normalized;
+            Vector3 helper = Mathf.Abs(D.y) < .9f ? Vector3.up : Vector3.right;
+            E1 = Vector3.Cross(helper, D).normalized;
+            E2 = Vector3.Cross(D, E1);
+            w1 = w2 = 0; Initialized = true;
+        }
+
+        public static double Alpha(double cutoff, double dt)
+        {
+            double tau = 1.0 / (2.0 * System.Math.PI * System.Math.Max(cutoff, 1e-6));
+            return 1.0 / (1.0 + tau / dt);
+        }
+
+        // Largest eigenvalue l1, smallest l2 and the unit eigenvector (c, s) of l1 for [[a b] [b d]].
+        public static void Eigen2(double a, double b, double d, out double l1, out double l2, out double c, out double s)
+        {
+            double mean = .5 * (a + d), rad = System.Math.Sqrt(.25 * (a - d) * (a - d) + b * b);
+            l1 = mean + rad; l2 = System.Math.Max(0, mean - rad);
+            // (Nearly) the same noise in every direction: the eigen axes are arbitrary and rounding alone would spin
+            // them, which changes how the rate splits over the two per-axis thresholds. Keep the basis axes then.
+            if (rad <= 1e-6 * System.Math.Abs(mean)) { c = 1; s = 0; }
+            else if (System.Math.Abs(b) > 1e-18) { c = l1 - d; s = b; double n = System.Math.Sqrt(c * c + s * s); c /= n; s /= n; }
+            else if (a >= d) { c = 1; s = 0; }
+            else { c = 0; s = 1; }
+        }
+
+        // Tangent vector at D pointing to z with length = angle (rad).
+        public static Vector3 Log(Vector3 u, Vector3 z)
+        {
+            float cos = Mathf.Clamp(Vector3.Dot(u, z), -1f, 1f);
+            Vector3 perp = z - cos * u;
+            float m = perp.magnitude;
+            return m < 1e-7f ? Vector3.zero : perp * (Mathf.Acos(cos) / m);
+        }
+
+        // One new sample z (unit) taken dt seconds after the last. k = 0 with directional = false gives the tangent mode.
+        public void Update(Vector3 z, double dt, BoneNoise noise, float length, double fmin, double beta, double k, bool directional)
+        {
+            if (!Initialized) { Reset(z); return; }
+            if (dt <= 0) return;
+            Vector3 log = Log(D, z);
+            double n1 = Vector3.Dot(log, E1), n2 = Vector3.Dot(log, E2);
+            noise.Tangent(E1, E2, length, out double r11, out double r12, out double r22);
+            Eigen2(r11, r12, r22, out double l1, out double l2, out double c, out double s);
+            double mean = System.Math.Sqrt(.5 * (l1 + l2));
+            double s1 = directional ? System.Math.Sqrt(l1) : mean, s2 = directional ? System.Math.Sqrt(l2) : mean;
+            s1 = System.Math.Max(s1, 1e-6); s2 = System.Math.Max(s2, 1e-6);
+            double ad = Alpha(DerivativeCutoff, dt);
+            w1 += ad * (n1 / dt - w1); w2 += ad * (n2 / dt - w2);
+            // Rate and change on the eigen axes a1 = (c, s), a2 = (-s, c).
+            double o1 = c * w1 + s * w2, o2 = -s * w1 + c * w2;
+            double v1 = c * n1 + s * n2, v2 = -s * n1 + c * n2;
+            double f1 = fmin * mean / s1 + beta * System.Math.Max(0, System.Math.Abs(o1) - k * s1 / dt);
+            double f2 = fmin * mean / s2 + beta * System.Math.Max(0, System.Math.Abs(o2) - k * s2 / dt);
+            double x1 = Alpha(f1, dt) * v1, x2 = Alpha(f2, dt) * v2;
+            Sigma1 = s1; Sigma2 = s2; Cutoff1 = f1; Cutoff2 = f2;
+            double b1 = c * x1 - s * x2, b2 = s * x1 + c * x2;
+            Move((float)b1 * E1 + (float)b2 * E2);
+        }
+
+        // Exp map: rotate D (and the basis, i.e. parallel transport) by the tangent vector w.
+        void Move(Vector3 w)
+        {
+            float angle = w.magnitude;
+            if (angle < 1e-9f) return;
+            Vector3 axis = Vector3.Cross(D, w / angle);
+            if (axis.sqrMagnitude < 1e-12f) return;
+            var rot = Quaternion.AngleAxis(angle * Mathf.Rad2Deg, axis.normalized);
+            D = (rot * D).normalized;
+            Vector3 e1 = rot * E1;
+            E1 = (e1 - Vector3.Dot(e1, D) * D).normalized;
+            E2 = Vector3.Cross(D, E1);
+        }
+    }
+
     public sealed class BoneNoise
     {
         // Prior until a still calibration is available: depth noise ~2.5x the image-plane noise, as reported for

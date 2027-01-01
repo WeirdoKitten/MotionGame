@@ -156,6 +156,7 @@ namespace FamilyAdventure.Presentation
         public static readonly BoneFilterMode[] FilterCycle =
         {
             BoneFilterMode.KalmanS2, BoneFilterMode.KalmanSpeed, BoneFilterMode.KalmanEuro, BoneFilterMode.OneEuro,
+            BoneFilterMode.OneEuroTangent, BoneFilterMode.OneEuroUniform, BoneFilterMode.OneEuroDirectional,
             BoneFilterMode.OneEuro2D, BoneFilterMode.AvgBoundary, BoneFilterMode.Raw,
         };
         public static void CycleFilter() =>
@@ -164,7 +165,10 @@ namespace FamilyAdventure.Presentation
         {
             BoneFilterMode.KalmanS2 => "Filter: Kalman S\u00b2",
             BoneFilterMode.AvgBoundary => "Filter: Avg + Batas",
-            BoneFilterMode.OneEuro => "Filter: One Euro",
+            BoneFilterMode.OneEuro => "Filter: One Euro asli",
+            BoneFilterMode.OneEuroTangent => "Filter: One Euro singgung",
+            BoneFilterMode.OneEuroUniform => "Filter: One Euro seragam",
+            BoneFilterMode.OneEuroDirectional => "Filter: One Euro berarah",
             BoneFilterMode.OneEuro2D => "Filter: One Euro 2D",
             BoneFilterMode.KalmanEuro => "Filter: Kalman S\u00b2 + Euro",
             BoneFilterMode.KalmanSpeed => "Filter: Kalman S\u00b2 adaptif",

@@ -228,6 +228,7 @@ namespace FamilyAdventure.Presentation
         // display smoothing. This is what the research CSV records.
         readonly Vector3[] boneOut = new Vector3[BoneCount];
         readonly OneEuroFilter[] boneEuro = new OneEuroFilter[BoneCount * 3];
+        readonly DirectionalOneEuro[] boneSphereEuro = new DirectionalOneEuro[BoneCount];
         readonly WindowBoundaryFilter[] boneAvg = new WindowBoundaryFilter[BoneCount];
         readonly Vector3[] boneRawDir = new Vector3[BoneCount];
         readonly bool[] boneHasRaw = new bool[BoneCount];
@@ -340,8 +341,9 @@ namespace FamilyAdventure.Presentation
         public static string DescribeFilterParams()
         {
             var inv = System.Globalization.CultureInfo.InvariantCulture;
-            return string.Format(inv, "euro_fmin={0}; euro_beta={1}; cascade_fmin={2}; cascade_beta={3}; kalman_q={4}; kalman_speed_qbase={5}; lag_cap_s={6}",
-                BoneEuroMinCutoff, BoneEuroBeta, CascadeEuroMinCutoff, CascadeEuroBeta, SphereKalman.DefaultProcessNoise, SpeedQBase, LagCapSeconds);
+            return string.Format(inv, "euro_fmin={0}; euro_beta={1}; sphere_euro_fmin={2}; sphere_euro_beta={3}; sphere_euro_k={4}; cascade_fmin={5}; cascade_beta={6}; kalman_q={7}; kalman_speed_qbase={8}; lag_cap_s={9}",
+                BoneEuroMinCutoff, BoneEuroBeta, SphereEuroMinCutoff, SphereEuroBeta, SphereEuroK, CascadeEuroMinCutoff, CascadeEuroBeta,
+                SphereKalman.DefaultProcessNoise, SpeedQBase, LagCapSeconds);
         }
 
         Vector2 headCanvasPos, torsoCanvasPos, leftHandCanvasPos, rightHandCanvasPos, leftShoeCanvasPos, rightShoeCanvasPos;
@@ -398,6 +400,7 @@ namespace FamilyAdventure.Presentation
                 {
                     boneFilter[b] = new SphereKalman();
                     boneNoise[b] = new BoneNoise();
+                    boneSphereEuro[b] = new DirectionalOneEuro();
                     for (int c = 0; c < 3; c++) boneEuro[b * 3 + c] = new OneEuroFilter(BoneEuroMinCutoff, BoneEuroBeta, 1f);
                     for (int c = 0; c < 3; c++) boneEuroCascade[b * 3 + c] = new OneEuroFilter(CascadeEuroMinCutoff, CascadeEuroBeta, 1f);
                     boneAvg[b] = new WindowBoundaryFilter(WindowBoundaryFilter.DefaultWindowSize);
@@ -952,6 +955,11 @@ namespace FamilyAdventure.Presentation
         // Kalman -> One Euro cascade: the One Euro smooths the Kalman output more when still (low min cutoff) and
         // opens up quickly when the bone moves (high beta), to cut Kalman's still jitter without its lag.
         public static float CascadeEuroMinCutoff = .8f, CascadeEuroBeta = 2f;
+        // Tangent-plane One Euro modes (tangent, uniform, directional): min cutoff (Hz), beta (per rad/s) and the
+        // noise threshold k (in sigmas per sample; the tangent mode always uses 0).
+        public static float SphereEuroMinCutoff = .8f, SphereEuroBeta = 2f, SphereEuroK = 1f;
+        public static bool IsSphereEuro(BoneFilterMode m) => m == BoneFilterMode.OneEuroTangent || m == BoneFilterMode.OneEuroUniform || m == BoneFilterMode.OneEuroDirectional;
+        public DirectionalOneEuro BoneSphereEuro(int bone) => boneSphereEuro[bone];
         // Kalman with speed-driven process noise: a 10x lower base Q (smoother when still), raised by the larger of
         // the NIS scale and 1 + (speed / SpeedQRef)^2, where speed is the filter's own angular speed estimate. NIS
         // only jumps at the start of a move and falls once the filter catches up; the speed stays high while the
@@ -991,7 +999,7 @@ namespace FamilyAdventure.Presentation
             // Every mode uses the same 3D bone directions from world landmarks and differs only in the filter:
             // Kalman S² (K2 + K3), Avg + Batas (WindowBoundaryFilter), One Euro on the direction, or Raw (every sample as it is).
             bool raw = Filter == BoneFilterMode.Raw, euro = Filter == BoneFilterMode.OneEuro, avg = Filter == BoneFilterMode.AvgBoundary;
-            bool cascade = Filter == BoneFilterMode.KalmanEuro, speedQ = Filter == BoneFilterMode.KalmanSpeed;
+            bool cascade = Filter == BoneFilterMode.KalmanEuro, speedQ = Filter == BoneFilterMode.KalmanSpeed, sphere = IsSphereEuro(Filter);
             // One Euro 2D (the original path) draws the limbs from the 2D screen joints: no 3D bones.
             bonesActive = pose.hasWorld && Filter != BoneFilterMode.OneEuro2D;
             if (!bonesActive) { lastBoneTime = -1f; return; }
@@ -1029,6 +1037,20 @@ namespace FamilyAdventure.Presentation
                         f[c] = e.Filter(z[c], timestamp);
                     }
                     boneOut[b] = f.sqrMagnitude > 1e-6f ? f.normalized : z;
+                    boneSeen[b] = true; boneUnseenAge[b] = 0f;
+                    continue;
+                }
+                if (sphere)
+                {
+                    var se = boneSphereEuro[b];
+                    if (!boneSeen[b] || boneUnseenAge[b] > HoldTime) se.Reset(z);
+                    else
+                    {
+                        bool directional = Filter == BoneFilterMode.OneEuroDirectional;
+                        double k = Filter == BoneFilterMode.OneEuroTangent ? 0 : SphereEuroK;
+                        se.Update(z, step, boneNoise[b], boneNoise[b].Calibrated ? boneNoise[b].Length : len, SphereEuroMinCutoff, SphereEuroBeta, k, directional);
+                    }
+                    boneOut[b] = se.D;
                     boneSeen[b] = true; boneUnseenAge[b] = 0f;
                     continue;
                 }
